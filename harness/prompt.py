@@ -30,11 +30,13 @@ def answered_lines(question: dict, answer: dict) -> list[dict]:
     return [l for l in question["lines"] if l.get("marked") and answer.get(l["label"])]
 
 
-def layout(lines: list[dict]) -> str:
+def layout(lines: list[dict], with_scheme: bool = True) -> str:
+    """Point rows come from the scheme; without it the model gives part totals only."""
     rows = []
     for line in lines:
-        rows += [f"{point_key(line['label'], i)}: <0-{p['marks']}>"
-                 for i, p in enumerate(line["points"])]
+        if with_scheme:
+            rows += [f"{point_key(line['label'], i)}: <0-{p['marks']}>"
+                     for i, p in enumerate(line["points"])]
         rows.append(f"{mark_key(line['label'])}: <total> / {line['marks']}")
     return "\n".join(rows)
 
@@ -62,16 +64,18 @@ def load_template(variant: str) -> str:
     return (config.PROMPTS_DIR / f"{variant}.txt").read_text(encoding="utf-8")
 
 
-def render(template: str, question: dict, answer: dict) -> str:
+def render(template: str, question: dict, answer: dict, with_scheme: bool = True) -> str:
     lines = answered_lines(question, answer)
     return (template
-            .replace("{{layout}}", layout(lines))
+            .replace("{{layout}}", layout(lines, with_scheme))
             .replace("{{question}}", f"QUESTION:\n{question['stem']}" if question.get("stem") else "")
-            .replace("{{body}}", body(lines, answer)))
+            .replace("{{body}}", body(lines, answer, with_scheme)))
 
 
-def parse(raw: str, question: dict, answer: dict) -> tuple[dict | None, str]:
+def parse(raw: str, question: dict, answer: dict,
+          with_scheme: bool = True) -> tuple[dict | None, str]:
     """-> ({label: {marks, total}}, reason) or (None, why it failed).
+    with_scheme=False: only the `MARK` total lines -> {label: {total}}.
 
     Tolerates markdown bold, bullets, `Point b.1:` and `<1>`/`[1]`; ignores
     anything before `</think>`. Rejects a missing point, a mark above the
@@ -84,7 +88,7 @@ def parse(raw: str, question: dict, answer: dict) -> tuple[dict | None, str]:
     out = {}
     for line in lines:
         label, marks = line["label"], []
-        for i, point in enumerate(line["points"]):
+        for i, point in enumerate(line["points"] if with_scheme else []):
             key = re.escape(point_key(label, i))
             m = re.search(rf"^[^\S\r\n]*(?:[-*]\s*)?(?:\*\*)?(?:point\s+)?{key}(?:\*\*)?\s*[:\)]\s*"
                           rf"(?:\*\*)?[<\[]?\s*(\d+)\s*[>\]]?\s*(?:\*\*)?\s*$",
@@ -99,6 +103,7 @@ def parse(raw: str, question: dict, answer: dict) -> tuple[dict | None, str]:
                       raw, re.IGNORECASE)
         if not t:
             return None, f"missing total line '{mark_key(label)}:'"
-        out[label] = {"marks": marks, "total": min(int(t.group(1)), line["marks"])}
+        total = min(int(t.group(1)), line["marks"])
+        out[label] = {"marks": marks, "total": total} if with_scheme else {"total": total}
     reason = re.search(r"REASON:\s*(.+)", raw, re.IGNORECASE)
     return out, reason.group(1).strip() if reason else ""

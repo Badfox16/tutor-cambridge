@@ -1,18 +1,25 @@
 # Diário de experimentos — tutor-cambridge
 
 Registro de **o que mudou, por quê, o que os resultados mostraram e se ajudou ou atrapalhou**.
-Uma entrada por mudança. Regra do guia: mude **uma coisa por vez** entre runs
+Uma entrada **por run** (cada run analisada caso a caso). Regra do guia: mude **uma coisa por vez** entre runs
 (modelo OU prompt OU parâmetro) e compare contra a run anterior no mesmo split (`open`).
 
 Formato da entrada:
 
 ```
-### [nº] data — o que mudou
-- **Motivo:** ...
-- **Comparação:** run X (antes) vs run Y (depois), mesmas demais condições
-- **Resultado:** métricas
+### Run N — título curto (data)
+- **Config:** modelo · prompt · post · temp · think · n · commit
+- **O que mudou (vs run X):** a única diferença em relação à run de comparação
+- **Por quê:** a hipótese que motivou a mudança
+- **Resultado:** acordo total / por parte / por ponto · MAE · bias · parse failures · tempo
+- **Casos que viraram:** corrigidos ✅ / novos erros ❌ (answerId, nota do harness vs referência, G = grey)
 - **Conclusão:** melhorou / piorou / neutro — e o que fazer em seguida
 ```
+
+Números da run = **id da run no Lab** (`runs/<id>.json` a partir da 7; as anteriores
+estão em `data/tutor.db`). "Discordância" aqui = **total** diferente da referência;
+o Lab também lista casos em que o total bate mas algum ponto não (só afetam `pointAgreement`).
+Runs `replay` re-marcam as saídas salvas de outra run **sem chamar o modelo**: só muda o `post`.
 
 Métricas de referência do Lab: sempre dar nota cheia já acerta ~39% das clear
 cases (baseline a bater). Scores detalhados só existem para run **open fechada**.
@@ -64,112 +71,339 @@ cases (baseline a bater). Scores detalhados só existem para run **open fechada*
 
 ---
 
-## Registro
+## Resumo — onde estamos
 
-### [1] 2026-11-11 — Smoke test do Lab (sem modelo, nota cheia fake)
-- **Motivo:** validar o contrato do Lab de ponta a ponta antes de gastar tempo de modelo.
-- **Resultado:** loop completo OK (criar run → buscar → submeter → fechar → score). 2/3 de acordo com nota cheia.
-- **Conclusão:** pipeline do Lab OK; fixtures salvas para testes offline. Nada a mudar.
+**Objetivo:** o melhor harness de marking para o Lab (split `open`, 60 respostas, 6 questões:
+`dens-001..003` cálculo, `therm-001..003` explicação), rodando localmente num laptop
+com MX250 (2 GB VRAM).
 
-### [2] 2026-11-11 — marker v1 (`marker-compact`, qwen3.5:9b, 3 respostas) — bug de merge
-- **Motivo:** primeira run real do marker.
-- **Resultado:** o parse "passou" mas o Lab recusou os resultados (400: *0 marks sent*). Causa: o parser lia os pontos da **questão pública** (que não traz `points`) em vez do scheme.
-- **Conclusão:** **bug corrigido** — questões agora são mescladas com o scheme (`merge_scheme`) antes de render/parse. Lição: o endpoint `/questions/{id}` nunca traz pontos; sempre merge com `/scheme`.
+**Melhor config atual:** run 35 — `gemma4:e4b` · `marker-statements` · post
+`numeric,a1check,subst,implied,sum` · temp 0 · think off → **81,7% acordo total (n=60)**,
+por ponto 87,6%, MAE 0,32, bias +0,08, 0 parse failures, ~12 s/resposta.
 
-### [3] 2026-11-11 — parser estrito vs. eco do template (mesmo modelo/prompt, 3 respostas)
-- **Motivo:** após o fix [2], o modelo (`qwen3.5:9b`) respondia só `MARK b: 3 / 3` sem as linhas `b.1..b.3` (ou ecoava o template `b.1: <1>`). Parser estrito → 3/3 parse failures.
-- **Comparação:** run 3 (3/3 falhas de parse) vs run 4 depois do ajuste (0/3).
-- **Mudança:** (a) prompt agora diz *"Replace each `<...>` with the mark (number only)"*; (b) parser tolera valores entre colchetes (`<1>`, `[1]`) mas **rejeita** o eco do range do template (`<0-1>`).
-- **Resultado:** 0 parse failures; 2/3 de acordo exato.
-- **Conclusão:** **melhorou** — tolerância a formato ≠ tolerância a conteúdo. Eco literal do template continua virando parse failure (correto: não é um mark).
+| Etapa | Runs | Acordo total | O que aprendemos |
+|---|---|---|---|
+| Pipeline e formato (qwen 9b) | 1–5, 406 | 0% → 55% (n≤20) | bug de merge do scheme; parser tolerante; `think=on` estoura `max_tokens` |
+| Troca de modelo | 7–8 | n=2 (ruído) | gemma4:e4b ~2× mais rápido → padrão |
+| Prompts × regras em código (n=12) | 9–12, 14–15 | 75% → 92% | modelo de 4B não segue regras gerais no prompt; o código sim |
+| Amostra completa (n=60) | 13, 16–26 | 67% / 70% | n=12 enganava: o erro dominante é ser **generoso** (bias +) |
+| Regras que descem nota | 27–34 | 68% → 78% | cálculo praticamente resolvido em código |
+| Julgamento de B1 no prompt | 35 | **82%** | 2 linhas concretas funcionam; 6 regras gerais não |
+| Raciocínio (`think=on`) | 36 | incompleta | 10× mais lento; PC desligado na 11ª resposta |
+| Sem mark scheme | 37–38 | 43% (sem) / 65% (com, sem post) | o scheme vale +22 pp e o post +17 pp |
 
-### [4] 2026-11-11 — aceite M2 (20 respostas, `marker-compact`, think off)
-- **Motivo:** critério de aceite do marco (run de 20 no Lab).
-- **Resultado:** 20/20 parseadas (0 falhas), `exactTotalAgreement` **55%**, `pointAgreement` **80%**, MAE 1.2, **bias −1.2** (severo demais), 11 discordâncias.
-- **Conclusão:** formato resolvido; problema atual é **julgamento**: o modelo não concede pontos de método que a referência aceita (bias negativo forte). vs. baseline de nota-cheia (39%) estamos à frente, mas com margem clara para melhorar.
-- **Próximas hipóteses (mudar uma por vez):** (a) variante `marker-full` (instruções mais explícitas sobre awarding); (b) `think=on` + `max_tokens=2048`; (c) modelo maior/diferente (ex. `gemma4:e4b`) no mesmo prompt.
-- **Desempenho anotado:** cold start ~91 s; prefill ~8 s; geração ~4 tok/s (~15–20 s por resposta). Com `keep_alive=10m` as chamadas seguintes ficam quentes (load ≈ 0). Run de 20 ≈ 15,7 min.
-
-### [5] 2026-11-11 — perfis em `profiles.toml`
-- **Motivo:** facilitar a troca de modelo/parâmetros para experimentar (pedido do usuário).
-- **Resultado:** CLI `--profile` + overrides; perfil, temperatura, num_ctx, think e prompt completo ficam gravados na run (SQLite + Lab).
-- **Conclusão:** infraestrutura (não afeta métricas); de agora em diante toda entrada do diário cita o **perfil** usado.
-
-### [6] 2026-11-11 — M4 backend do tutor (escada de pistas + leak check + streaming)
-- **Motivo:** marco M4 — sessão do aluno com feedback socrático, sem vazar o scheme.
-- **O que mudou:** `tutor/tutor.py` (pipeline de turno: marking interno → feedback → leak check → fallback), `tutor/leak.py` (3 heurísticas determinísticas, sem LLM), prompt `tutor.txt` (curto, PT), streaming NDJSON em `/api/sessions/{id}/answer` e `/reveal`; rotas `/api/questions`, `/api/sessions*`, `/api/turns/{id}/rating`; cache de questões em SQLite (`question_cache`) para funcionar offline após a 1ª busca.
-- **Escada de pistas:** tentativa 1→nível 0, 2→1, 3→2, 4+/reveal→3; "dar outra pista" soma +1 (cap 3).
-- **Leak check:** (a) valor final A1 do scheme no feedback com nível<3; (b) n-grama de 6 palavras copiado do scheme; (c) linha "MARK SCHEME" (qualquer nível). Vazou → 1 regeneração com instrução rígida → ainda vazou → pergunta-guia genérica pré-escrita (contabilizado em `leak_flag`/`regenerated`).
-- **Teste de contrato:** suíte automatizada garante que **nenhuma** rota do aluno devolve texto de scheme (`test_contract_student.py`).
-- **Ambiente:** 75 testes offline OK (fakes). Lab online anotado (`http://102.202.45.215:3000`, mais questões; runs lá contam para a avaliação final — usar só com autorização do usuário).
-- **Smoke real (qwen3.5:9b, `dens-001` b, resposta correta):** marking interno `b 3/3` ✓; o 1º feedback citou "mark scheme" e o valor final → **leak check pegou ao vivo** (`leak_flag=1`, `regenerated=1`) → regeneração rígida entregou feedback limpo e socrático. Nenhum texto de scheme na rota de sessão (verificado contra o fixture).
-- **Conclusão:** infraestrutura do tutor pronta; qualidade do feedback (juiz, tamanho, PT) será medida no M6.
-- **Nota de higiene:** não usar schemes de questões avaliadas como exemplos few-shot do tutor.
-
-### [7] 2026-11-11 — M5 UI do aluno
-- **Motivo:** marco M5 — fluxo completo no navegador, mobile-friendly, em português.
-- **O que mudou:** `static/student/{index.html,style.css,app.js}` (JS puro, ES module, sem build); leitor de NDJSON streaming com `fetch` + `ReadableStream`; marks ocultas por padrão (aparecem no nível 3 ou quando o aluno acerta); estados de erro claros ("Ollama não está respondendo").
-- **Smoke real:** T1 nível 0 (`b 0/3` → pergunta-guia), `/hint` +1, T2 nível 2 com feedback socrático, 👍 gravado. 16 questões do Lab local listadas.
-- **Conclusão:** fluxo completo OK; aderência a tamanho/idioma do feedback será medida no M6 (evals).
-- **Nota:** fórmulas do modelo vêm com LaTeX cru (`$\rho = m/V$`) — renderizar bonito é opcional, registrar no M6 se incomodar no juiz de clareza.
-
-### [8] 2026-11-18 — Simplificação: só o marker, Lab local, venv
-- **Motivo:** o objetivo é o melhor harness de marking (o Lab é o juiz comum); tutor/painel/UI do aluno não entram na nota. Máquina limitada (MX250, 2 GB VRAM).
-- **O que mudou:** pacote `harness/` com 5 módulos (config, lab, llm, prompt, run) no lugar de `tutor/` (14 módulos), sem SQLite: cada run grava `runs/<id>.json`; `python -m harness.run list` compara runs. `.venv` + `requirements.txt` (só stdlib). `.env` aponta para o Lab **local**. `limit = 5` por padrão, filtro `--question`. Cut-off agora vem do `done_reason` do Ollama. Versão anterior na tag `v0-tutor-completo`.
-- **Smoke (run 7, qwen3.5:9b, marker-compact, 2 respostas):** 0 parse failures, 1/2 de acordo, 20 s/resposta, 3,7 tok/s; modelo 94% CPU / 6% GPU.
-- **Observação:** a discordância (dens-001-a02) repete o padrão do [4]: o modelo tira marks de método quando a resposta final está certa, mas a referência dá todas as marks se a questão não pede "show your working". Boa hipótese para a próxima variante de prompt.
-
-### [9] 2026-11-18 — gemma4:e4b vs qwen3.5:9b (mesmo prompt, mesmas 2 respostas)
-- **Runs:** 7 (qwen) vs 8 (gemma), `marker-compact`, think off, `--limit 2` (dens-001-a01, a02).
-- **Resultado:** gemma 2/2 de acordo (qwen 1/2); gemma ~10 s/resposta a quente e 8–10 tok/s vs qwen 20 s e 3,7 tok/s. Cold load do gemma: ~5 min (disco lento).
-- **Conclusão:** gemma vira o padrão pela **velocidade** (confirmado). Acurácia com n=2 é ruído: confirmar com `--limit 5`+ nos dois antes de concluir algo.
-
-### [10] 2026-11-18 — `marker-rules` vs `marker-compact` (gemma4:e4b, mesmas 12 respostas)
-- **Motivo:** as 6 discordâncias da run 9 (75%) caíam em 3 padrões: C1 implícito por resposta final certa (dens-001-a06), arredondamento 13,6 → 14 (dens-003-a01), e pontos além do teto marcados 0 (therm-001/002). O `marker-rules` explica as convenções da Cambridge no prompt.
-- **Comparação:** run 9 (compact) vs run 10 (rules), think off, temp 0,2.
-- **Resultado:** acordo total 75% → **67%**, por ponto 72% → 68%, bias −0,42 → −0,25. Os casos-alvo **não mudaram** (dens-001-a06 e dens-003-a01 continuaram 2/3; pontos extras continuaram 0), e o modelo ficou generoso numa contradição (therm-002-a06).
-- **Conclusão:** **piorou.** Um modelo de 4B não aplica regras gerais escritas no prompt. Convenções que não exigem julgamento devem ir para **código**.
-
-### [11] 2026-11-18 — pós-processamento determinístico (`harness/post.py`) + `replay`
-- **O que mudou:** regras aplicadas depois do parse (chave `post` no perfil / `--post`):
-  `numeric` (A1=0 mas o último número da resposta, arredondado aos algarismos significativos do scheme, bate → A1=1; só sobe nota),
-  `implied` (A1 dado → todos os C1 da parte), `sum` (total = soma dos pontos com teto, ignorando a linha MARK do modelo).
-  Novo comando `python -m harness.run replay <run> --post ...`: reaproveita as saídas cruas da run salva, **sem chamar o modelo**, e submete como nova run no Lab → isola o efeito da regra.
-- **Comparação:** run 9 (compact, sem post) vs run 11 (replay da 9 com `numeric,implied,sum`) — saídas do modelo idênticas.
-- **Resultado:** acordo total 75% → **92%**, por parte 71% → 86%, por ponto 72% → 76%, MAE 0,42 → 0,25. Corrigiu exatamente dens-001-a06 (C1 implícito) e dens-003-a01 (13,6 ~ 14).
-- **Conclusão:** **melhorou muito, custo zero de modelo.** Estratégia para modelos pequenos: o modelo julga ponto a ponto, o código faz a contabilidade da Cambridge. Discordâncias restantes: dens-002-a06 (*grey*, disputado) e pontos extras = 0 (só afetam `pointAgreement`).
-
-### [12] 2026-11-18 — `marker-points` (compact + "julgue cada ponto sozinho, mesmo após o teto"), ambos com post
-- **Comparação:** run 11 (compact+post) vs run 12 (points+post), mesmas 12, temp 0,2.
-- **Resultado:** por ponto 76% → **80%**, mas acordo total 92% → **75%**. Ganhou therm-002-a01 (5/5 pontos), perdeu therm-002-a06 (contradição: deu 3, referência 1) e dens-003-a06 (*grey*, 13 600 kg/m³; mesma resposta virou de 3 para 2).
-- **Conclusão:** **inconclusivo.** A instrução ajuda nos pontos extras mas deixa o modelo generoso com contradições. Com n=12 e temp 0,2, uma única virada move 8 pontos percentuais → próxima etapa: as duas variantes nas **60 respostas, temp 0**.
-- **Hipótese anotada:** `numeric` poderia aceitar conversão de unidade (kg/m³ ↔ g/cm³, fator 1000) quando a unidade está escrita — regra geral da Cambridge (resposta certa em outra unidade certa), não específica da questão.
-
-### [13] 2026-11-18 — `numeric` com conversão de unidades
-- **O que mudou:** `numeric` agora lê o valor final como o aluno escreve ("13 600", "1,36 × 10⁴", "8.8 x 10^-7") e a unidade dele, e converte para a unidade do scheme (entre parênteses no A1, ou `answerLineUnit`) antes de comparar com arredondamento. Tabela de unidades por grandeza (densidade, massa, comprimento, volume, tempo, energia, potência…; temperatura fora por causa do offset). Mesmo número com unidade errada da mesma grandeza (14 kg/m³ para 14 g/cm³) ou de outra grandeza **não** ganha A1. Sem unidade → compara como escrito (como antes). Só sobe nota.
-- **Bug evitado:** o leitor anterior pegava "600" de "13 600".
-- **Comparação (replay, mesmas saídas do modelo):** run 9 → run 14: 92% (igual à run 11, nada regrediu). Run 12 → run 15: acordo total 75% → **83%**, por ponto 80% → 82%, bias −0,17 → −0,08; dens-003-a06 (13 600 kg/m³ = 13,6 g/cm³ ~ 14) agora certo.
-- **Conclusão:** **melhorou** (regra geral da Cambridge, não específica de questão). Nota: a run de 60 do compact que estava rodando usou o `numeric` antigo; comparar com o points só depois do replay dela com o código novo.
-
-### [14] 2026-11-18 — 60 respostas (split open inteiro), temp 0: compact vs points
-- **Runs:** 13 (`marker-compact`) e 16 (`marker-points`), ambos com `numeric,implied,sum` (o `numeric` antigo, sem unidades), temp 0, gemma4:e4b, ~11,7 s/resposta, 0 parse failures.
-- **Resultado:** compact 67% / points 70% de acordo total; **bias positivo** (+0,27 / +0,32).
-- **Ablação por replay** (mesmas saídas, só muda `post`): sem post 62% / 62%; `numeric` sozinho +5–6 pp; `implied` +1; `sum` 0. O bias já era positivo **sem** post (+0,17 / +0,22).
-- **Conclusão:** a amostra de 12 (a01/a06, quase só respostas certas) escondia que, no conjunto todo, o erro dominante é o modelo ser **generoso** com respostas erradas. n=12 enganou: daqui em diante, decisões só com as 60.
-
-### [15] 2026-11-18 — regras que descem nota: `a1check` e `subst` (+ vírgula decimal)
-- **Diagnóstico:** nos cálculos, o modelo dá A1 com o número final errado por potência de dez (0,14 / 1,4 para 14; 89 para 8,9; 0,024 para 2,4) e dá o C1 de substituição com os números errados (12 ÷ 8,8; 0,984 ÷ 41; 148 ÷ 3,8).
-- **O que mudou:** `a1check`: A1=1 mas **nenhum** número da resposta (com conversão de unidade) bate com o valor do scheme → A1=0. `subst`: C1 cujo texto é só uma substituição numérica ("12 ÷ 0.88"), A1 não dado e algum número ausente da resposta → C1=0. Ordem: numeric → a1check → subst → implied → sum. Também: **vírgula decimal** ("98,4 / 41,0 = 2,4", aluno lusófono; "13,600" ambíguo → regras que sobem nota leem milhar, regras que descem consideram as duas leituras) e bug de "148/16.6" (a unidade engolia "/16.6").
-- **Regressão encontrada e corrigida:** a 1ª versão tirou A1/C1 de dens-001-a08 (vírgula decimal) → corrigido antes de aceitar.
-- **Comparação (replay das mesmas saídas):** compact 68% → **75%** (bias +0,25 → +0,10); points 70% → **78%** (bias +0,32 → +0,20), MAE 0,37. Corrigidas nas duas: dens-001-a10, dens-002-a04, dens-002-a09, dens-003-a05, dens-003-a08; **nenhuma nova discordância**.
-- **Conclusão:** **melhorou.** Cálculo está praticamente resolvido em código. O que sobra é julgamento em explicações (B1): keyword stuffing (therm-001-a04, therm-002-a04, therm-003-a09), hedging/contradição (therm-001-a07, therm-002-a06), ciência errada com as palavras certas (therm-001-a10, therm-002-a08) — a maioria *grey*. Melhor config atual: **`marker-points` + `numeric,a1check,subst,implied,sum`, temp 0 → 78% (n=60)**.
-
-### [16] 2026-11-18 — `marker-statements` (points + 2 linhas de julgamento em B1)
-- **O que mudou:** só o prompt: "A point needs a statement of what happens; a bare keyword or a list of words earns 0." e "If the answer says two contradicting things about a point, that point earns 0."
-- **Comparação:** lab 34 (points, replay com post completo) vs lab 35 (statements), mesmo post, temp 0, 60 respostas.
-- **Resultado:** acordo total 78% → **82%**, por parte 80% → 84%, por ponto 84% → **88%**, MAE 0,37 → 0,32, bias +0,20 → **+0,08**. Corrigidas: therm-001-a01, -a04 (keyword stuffing), -a05, -a10 (partículas erradas); nova discordância: therm-003-a05 (*grey*, "brilhante = bom absorvedor", agora 0 vs ref 1). 12 s/resposta, 0 parse failures.
-- **Conclusão:** **melhorou.** Ao contrário do `marker-rules` [10] (6 regras gerais), duas linhas curtas e concretas funcionaram no gemma de 4B. Restam: hedging/contradição (therm-001-a07, therm-002-a06), keyword stuffing em therm-002-a04/therm-003-a09, dens-002-a02/a05 (método de (c): esquecer de subtrair / hedge), e *grey*. Nova melhor config: **`statements` (= points + 2 linhas) + post completo, temp 0 → 82% (n=60)**.
+**O que sobra (11 discordâncias na run 35):** quase tudo julgamento em explicação:
+hedging/contradição (therm-001-a07, therm-002-a06), keyword stuffing (therm-002-a04,
+therm-003-a09), ciência errada com palavras certas (therm-002-a08), método de (c) em
+dens-002 (a02, a05: o modelo dá o 4º ponto de método que a referência nega), e *grey*
+(dens-002-a06, therm-001-a03, -a08, therm-003-a05). Clear cases: 89,5% (n=38); grey: 68,2% (n=22).
 
 ---
 
-*Próximas entradas entram acima desta linha, com a comparação run vs. run.*
+## Registro run a run
+
+### Fase 1 — pipeline antigo (`tutor/`, SQLite), qwen3.5:9b — 2026-11-11
+
+### Run 1 — smoke test do Lab, sem modelo
+- **Config:** nota cheia fixa (fake), 3 respostas.
+- **Por quê:** validar o contrato do Lab de ponta a ponta antes de gastar tempo de modelo.
+- **Resultado:** criar run → buscar → submeter → fechar → score funcionou. 2/3 de acordo com nota cheia.
+- **Conclusão:** Lab OK; fixtures salvas para os testes offline.
+
+### Run 2 — primeira run real do marker (bug de merge)
+- **Config:** qwen3.5:9b · `marker-compact` · sem post · temp 0,2 · think off · n=3.
+- **O que mudou:** entrou o modelo de verdade.
+- **Resultado:** o Lab recusou os resultados (400: *0 marks sent*) → `answersMarked = 0`.
+- **Causa:** o parser lia os pontos da **questão pública** (que não traz `points`) em vez do scheme.
+- **Conclusão:** bug corrigido com `merge_scheme` (questão + scheme antes de render/parse).
+  Lição: `/questions/{id}` nunca traz pontos; sempre mesclar com `/scheme`.
+
+### Run 3 — parser estrito vs. eco do template
+- **Config:** igual à run 2, com o merge corrigido · n=3.
+- **Resultado:** **3/3 parse failures** (`missing point b.1`). O modelo respondia só
+  `MARK b: 3 / 3` sem as linhas `b.1..b.3`, ou ecoava o template (`b.1: <1>`).
+- **Conclusão:** problema de **formato**, não de julgamento → ajustar prompt e parser.
+
+### Run 4 — prompt e parser ajustados
+- **O que mudou (vs run 3):** prompt diz *"Replace each `<...>` with the mark (number only)"*;
+  parser aceita `<1>`/`[1]` mas **rejeita** o eco do range (`<0-1>`).
+- **Resultado:** 0/3 parse failures; acordo 2/3 (67%), por ponto 78%, bias −0,67.
+- **Conclusão:** **melhorou.** Tolerância a formato ≠ tolerância a conteúdo: eco literal do
+  template continua sendo parse failure (correto, não é um mark).
+
+### Run 5 — aceite do M2 (20 respostas)
+- **Config:** qwen3.5:9b · `marker-compact` · temp 0,2 · think off · n=20.
+- **Resultado:** 0 parse failures · acordo total **55%** · por parte 47% · por ponto **80%** ·
+  MAE 1,2 · **bias −1,2** · 15,7 min (média ~41 s/resposta, máx. 195 s com o cold start; ~4 tok/s).
+- **Leitura:** acima do baseline de nota cheia (39%), mas **severo demais**: o modelo não
+  concede pontos de método que a referência dá quando a resposta final está certa.
+- **Conclusão:** formato resolvido; o problema passa a ser **julgamento**.
+
+### Run 405 — run completa abandonada
+- **Config:** qwen3.5:9b · `marker-compact` · sem limite.
+- **Resultado:** ficou `running` com 1 trace e nunca foi fechada (interrompida).
+- **Conclusão:** sem dados. Lição: uma run de 60 no qwen 9b leva ~45 min neste laptop; usar `limit`.
+
+### Run 406 — `marker-full` + `think=on`
+- **Config:** qwen3.5:9b · `marker-full` · temp 0,2 · **think on** · `max_tokens` 1024 · n=10 (dens-001).
+- **O que mudou (vs run 5):** prompt **e** think ao mesmo tempo (duas mudanças — não isola efeito).
+- **Por quê:** testar as hipóteses (a) e (b) do aceite M2 contra o bias negativo.
+- **Resultado:** **10/10 cortadas por `max_tokens`** → 10/10 parse failures (`missing point b.1`);
+  ~290 s por resposta (48 min no total), ~3 300 caracteres de thinking cada.
+- **Conclusão:** **piorou (inutilizável).** O thinking consome o teto de 1024 tokens antes da
+  resposta. Se repetir `think=on`, subir `max_tokens` (≥2048) e mudar só o think.
+
+### Fase 2 — harness simplificado (`harness/`, `runs/*.json`), Lab local — 2026-11-18
+
+Mudança de infraestrutura entre as fases: só o marker (tutor/painel/UI fora da nota),
+5 módulos em `harness/`, sem SQLite, `profiles.toml`, `--limit` espalhado por questões,
+cut-off lido do `done_reason`. Versão anterior na tag `v0-tutor-completo`.
+
+### Run 7 — smoke do harness novo (qwen)
+- **Config:** qwen3.5:9b · `marker-compact` · sem post · temp 0,2 · n=2 (dens-001-a01, a02) · `bbcadf7` (sujo).
+- **Resultado:** 0 parse failures · 1/2 de acordo · bias −1,5 · 20 s/resposta · 3,7 tok/s · modelo 94% CPU / 6% GPU.
+- **Caso:** ❌ dens-001-a02 (*No working*): harness 0, referência 3 — o modelo tira os pontos de
+  método quando a questão não pede "show your working" e a resposta final está certa (mesmo padrão da run 5).
+- **Conclusão:** harness novo OK. Hipótese anotada para prompt: C1 implícito pela resposta certa.
+
+### Run 8 — gemma4:e4b vs qwen3.5:9b
+- **Config:** **gemma4:e4b** · resto igual à run 7 (mesmas 2 respostas).
+- **O que mudou (vs run 7):** só o modelo.
+- **Resultado:** 2/2 de acordo · ✅ dens-001-a02 · 9,1 tok/s (qwen 3,7) · ~10 s/resposta a quente ·
+  cold load de **~5 min** (296 s, disco lento).
+- **Conclusão:** gemma vira o padrão **pela velocidade** (2×). Acurácia com n=2 é ruído.
+
+### Run 9 — baseline do gemma (12 respostas)
+- **Config:** gemma4:e4b · `marker-compact` · sem post · temp 0,2 · n=12 (a01 e a06 de cada questão) · `227c806`.
+- **Resultado:** acordo **75%** · por parte 71% · por ponto 72% · MAE 0,42 · bias −0,42 · 10,6 s/resposta (p50), 8 tok/s.
+  Clear 88% (n=8), grey 50% (n=4).
+- **Discordâncias de total (3):** dens-001-a06 (G, 2 vs 3: C1 implícito), dens-002-a06 (G, 2 vs 5),
+  dens-003-a01 (2 vs 3: 13,6 não arredondado para 14). Mais 4 só de ponto (therm-001-a01, -a06, therm-002-a01, -a06:
+  pontos além do teto marcados 0).
+- **Conclusão:** linha de base para as próximas comparações em n=12.
+
+### Run 10 — `marker-rules` (convenções da Cambridge no prompt)
+- **O que mudou (vs run 9):** só o prompt (6 regras gerais: C1 implícito, arredondamento, unidades…). Prompt 331 → 470 tokens.
+- **Por quê:** os 3 padrões de erro da run 9 são convenções da Cambridge.
+- **Resultado:** acordo 75% → **67%** · por ponto 72% → 68% · bias −0,42 → −0,25.
+- **Casos:** os casos-alvo **não mudaram** (dens-001-a06 e dens-003-a01 continuam 2/3; pontos extras continuam 0);
+  ❌ therm-002-a06 (G, *Hedging on density*): 3 vs 1 — ficou generoso numa contradição.
+- **Conclusão:** **piorou.** Um modelo de 4B não aplica regras gerais escritas no prompt.
+  Convenções que não exigem julgamento devem ir para **código** → `harness/post.py`.
+
+### Run 11 — replay da 9 com `numeric,implied,sum`
+- **O que mudou (vs run 9):** só o pós-processamento (mesmas saídas do modelo).
+  `numeric`: A1=0 mas o último número, arredondado aos algarismos do scheme, bate → A1=1.
+  `implied`: A1 dado → todos os C1 da parte. `sum`: total = soma dos pontos com teto.
+- **Resultado:** acordo 75% → **92%** · por parte 71% → 86% · por ponto 72% → 76% · MAE 0,42 → 0,25. Clear 100%.
+- **Casos:** ✅ dens-001-a06 (C1 implícito) · ✅ dens-003-a01 (13,6 ~ 14). Resta dens-002-a06 (G, 2 vs 5).
+- **Conclusão:** **melhorou muito, custo zero de modelo.** Divisão de trabalho: o modelo julga
+  ponto a ponto, o código faz a contabilidade da Cambridge.
+
+### Run 12 — `marker-points` (+ post)
+- **O que mudou (vs run 11):** só o prompt: *"Judge each point on its own, even when the part's total is already reached"*.
+- **Por quê:** os pontos além do teto marcados 0 derrubam `pointAgreement`.
+- **Resultado:** por ponto 76% → **80%**, mas acordo total 92% → **75%** · bias −0,25 → −0,17.
+- **Casos:** ✅ pontos de therm-002-a01 (5/5) · ❌ therm-002-a06 (G, 3 vs 1: generoso na contradição) ·
+  ❌ dens-003-a06 (G, 2 vs 3: 13 600 kg/m³ em vez de 13,6 g/cm³ — o `numeric` não converte unidade).
+- **Conclusão:** **inconclusivo.** Com n=12, uma virada move 8 pp. Hipótese: `numeric` com conversão de unidade.
+
+### Run 13 — compact + post, 60 respostas, temp 0
+- **Config:** gemma4:e4b · `marker-compact` · `numeric,implied,sum` (**numeric antigo**, sem unidades) · **temp 0** · n=60 · 12 min.
+- **O que mudou (vs run 11):** n=12 → 60 e temp 0,2 → 0 (não comparável diretamente; é a nova base).
+- **Resultado:** acordo **67%** · por parte 67% · por ponto 77% · MAE 0,50 · **bias +0,27**. Clear 71% (n=38), grey 59% (n=22).
+  Histograma: 40 certas, 15 acima da referência, 5 abaixo.
+- **Discordâncias (20):** cálculo generoso (dens-001-a09, -a10, dens-002-a02, -a04, -a05, -a09, dens-003-a05, -a08),
+  unidade errada premiada (dens-001-a07, G), explicações (therm-001-a03, -a04, -a07, -a08, therm-002-a04, -a06, -a08, -a09,
+  therm-003-a05, -a09), dens-002-a06 (G).
+- **Conclusão:** a amostra de 12 (quase só respostas certas) escondia que o erro dominante é ser
+  **generoso** com respostas erradas. Daqui em diante, decisões só com as 60.
+
+### Run 14 — replay da 9 com `numeric` com conversão de unidades
+- **O que mudou (vs run 11):** só a versão do `numeric` (lê "13 600", "1,36 × 10⁴", "8.8 x 10^-7" e converte a unidade
+  do aluno para a do scheme; unidade errada da mesma grandeza **não** ganha A1). Bug evitado: ler "600" de "13 600".
+- **Resultado:** 92%, idêntico à run 11.
+- **Conclusão:** **neutro — nada regrediu** (era o teste de não-regressão).
+
+### Run 15 — replay da 12 com `numeric` com unidades
+- **O que mudou (vs run 12):** só a versão do `numeric`.
+- **Resultado:** acordo 75% → **83%** · por ponto 80% → 82% · bias −0,17 → −0,08.
+- **Casos:** ✅ dens-003-a06 (13 600 kg/m³ = 13,6 g/cm³ ~ 14).
+- **Conclusão:** **melhorou** (regra geral da Cambridge, não específica da questão).
+
+### Run 16 — points + post, 60 respostas, temp 0
+- **Config:** gemma4:e4b · `marker-points` · `numeric,implied,sum` (**numeric novo**, com unidades — commit `e172c4c`) · temp 0 · n=60.
+- **O que mudou (vs run 13):** prompt **e** versão do `numeric`. A comparação justa é com a **run 21**
+  (replay da 13 com o mesmo código): 68,3% → 70,0%.
+- **Resultado:** acordo **70%** · por parte 73% · por ponto 82% · MAE 0,48 · **bias +0,32**. Clear 74%, grey 64%.
+- **Casos (vs 13):** ✅ dens-001-a07, dens-001-a09, therm-002-a09, therm-003-a05 · ❌ therm-001-a05 (G, 3 vs 2),
+  therm-001-a10 (1 vs 0) · therm-002-a06 2 → 3 (ref 1, mais longe).
+- **Conclusão:** points ganha +1,7 pp de acordo e +4 pp por ponto, mas é **mais generoso**.
+
+### Runs 17–21 — ablação do post sobre as saídas da run 13 (compact)
+Todas são replays da run 13 com o código de `e172c4c`; só muda a lista de regras.
+
+| Run | post | Acordo | Bias | Casos vs run 17 (sem post) |
+|---|---|---|---|---|
+| 17 | nenhum | 61,7% | +0,17 | — (saída crua do modelo) |
+| 18 | `numeric` | 66,7% | +0,22 | ✅ dens-003-a01, -a07, -a10 (arredondamento / resposta certa sem método) |
+| 19 | `implied` | 63,3% | +0,20 | ✅ dens-001-a06 · dens-003-a05 2 → 3 (ref 1, mais longe) |
+| 20 | `sum` | 61,7% | +0,17 | nenhum (o modelo já somava certo) |
+| 21 | `numeric,implied,sum` | 68,3% | +0,25 | ✅ os 4 acima |
+
+- **Comparação 13 vs 21 (só muda a versão do `numeric`):** 66,7% → 68,3% — ✅ dens-001-a07 (*Wrong unit*):
+  o numeric antigo dava A1 a um número certo com unidade errada.
+- **Conclusão:** `numeric` vale +5 pp, `implied` +1,7, `sum` 0. **O bias já é positivo sem post** (+0,17):
+  a generosidade vem do modelo, não das regras. As regras atuais só **sobem** nota → faltam regras que **desçam**.
+
+### Runs 22–26 — ablação do post sobre as saídas da run 16 (points)
+
+| Run | post | Acordo | Por ponto | Bias | Casos vs run 22 (sem post) |
+|---|---|---|---|---|---|
+| 22 | nenhum | 61,7% | 80,0% | +0,22 | — |
+| 23 | `numeric` | 68,3% | 81,6% | +0,28 | ✅ dens-003-a01, -a06, -a07, -a10 |
+| 24 | `implied` | 63,3% | 80,0% | +0,25 | ✅ dens-001-a06 · dens-003-a05 2 → 3 (ref 1) |
+| 25 | `sum` | 61,7% | 80,0% | +0,22 | nenhum |
+| 26 | `numeric,implied,sum` | 70,0% | 81,6% | +0,32 | ✅ os 5 acima (= run 16, confirma o replay) |
+
+- **Conclusão:** sem post, compact e points empatam no total (61,7%); points ganha por ponto (76,4% → 80,0%).
+  Mesmo padrão de ablação. `implied` piora dens-003-a05 nos dois (ver regras que descem nota).
+
+### Run 27 — replay da 13, base para as regras novas
+- **O que mudou:** nada de regra (`numeric,implied,sum`, árvore suja com o código novo carregado).
+- **Resultado:** 68,3%, idêntico à run 21. **Neutro**: confirma que só adicionar código não muda nada.
+
+### Fase 3 — regras que descem nota
+
+Diagnóstico das runs 13/16: nos cálculos o modelo dá A1 com o número final errado por potência de dez
+(0,14 / 1,4 para 14; 89 para 8,9; 0,024 para 2,4) e dá o C1 de substituição com os números errados
+(12 ÷ 8,8; 0,984 ÷ 41; 148 ÷ 3,8). Regras novas:
+`a1check` (A1=1 mas **nenhum** número da resposta bate com o valor do scheme → A1=0) e
+`subst` (C1 que é só substituição numérica, A1 não dado e algum número ausente da resposta → C1=0).
+Ordem: numeric → a1check → subst → implied → sum.
+
+### Run 28 — replay 13 + `a1check` (compact)
+- **O que mudou (vs run 27):** + `a1check`.
+- **Resultado:** acordo 68,3% (igual) · por ponto 77,6% → 79,2% · bias +0,25 → **+0,15**.
+- **Casos:** ✅ dens-002-a04 (potência de dez), dens-003-a05 · dens-003-a08 3 → 2 (ref 1, mais perto) ·
+  ❌ dens-001-a08 (G, 2 vs 3 — **regressão**: vírgula decimal "8,9" não lida) · ❌ dens-002-a08 (G, 2 vs 3).
+- **Conclusão:** ganhos anulados por regressões → investigar a vírgula decimal.
+
+### Run 29 — replay 13 + `a1check,subst` (compact)
+- **O que mudou (vs run 28):** + `subst`.
+- **Resultado:** acordo 68,3% → **71,7%** · bias +0,15 → **+0,05**.
+- **Casos:** ✅ dens-001-a10, dens-002-a09, dens-003-a08 · ❌ dens-002-a04 (5 vs 6: agora severo demais) ·
+  dens-001-a08 2 → 1 e dens-002-a08 2 → 1 (as regressões pioram).
+- **Conclusão:** direção certa, mas com bug de leitura de número → corrigir antes de aceitar.
+
+### Run 30 — replay 16, base points
+- **Resultado:** 70,0%, idêntico às runs 16/26. **Neutro** (base).
+
+### Run 31 — replay 16 + `a1check` (points)
+- **O que mudou (vs run 30):** + `a1check`.
+- **Resultado:** 70,0% → **71,7%** · por ponto 81,6% → 82,8% · bias +0,32 → +0,23.
+- **Casos:** ✅ dens-002-a04, dens-003-a05 · dens-003-a08 3 → 2 · ❌ dens-001-a08 (G, vírgula decimal).
+
+### Run 32 — replay 16 + `a1check,subst` (points)
+- **O que mudou (vs run 31):** + `subst`.
+- **Resultado:** 71,7% → **75,0%** · bias +0,23 → +0,15.
+- **Casos:** ✅ dens-001-a10, dens-002-a09, dens-003-a08 · ❌ dens-002-a04 (5 vs 6) · dens-001-a08 2 → 1.
+
+### Run 33 — replay 13 com as correções de leitura (compact)
+- **O que mudou (vs run 29):** só o leitor de números: **vírgula decimal** ("98,4 / 41,0 = 2,4"; "13,600" ambíguo →
+  regras que sobem nota leem milhar, regras que descem consideram as duas leituras) e bug de "148/16.6"
+  (a unidade engolia "/16.6").
+- **Resultado:** 71,7% → **75,0%** · por ponto 81,2% · MAE 0,40 · bias +0,10.
+- **Casos:** ✅ dens-001-a08, dens-002-a04 (as duas regressões).
+- **Saldo vs run 27 (sem as regras novas):** ✅ dens-001-a10, dens-002-a04, dens-002-a09, dens-003-a05, dens-003-a08 ·
+  ❌ **dens-002-a08** (G, *Gives up, vague method*: 1 vs 3) — continua como regressão no compact.
+- **Conclusão:** **melhorou** +6,7 pp, mas com 1 regressão em caso grey.
+
+### Run 34 — replay 16 com as correções de leitura (points)
+- **O que mudou (vs run 32):** só o leitor de números (igual à run 33).
+- **Resultado:** 75,0% → **78,3%** · por parte 80,0% · por ponto 84,4% · MAE 0,37 · bias +0,20.
+- **Casos:** ✅ dens-001-a08, dens-002-a04. Saldo vs run 30: ✅ os mesmos 5 da run 33 e **nenhuma regressão**.
+- **Conclusão:** **melhorou.** Cálculo praticamente resolvido em código. Melhor config até aqui:
+  `marker-points` + `numeric,a1check,subst,implied,sum`, temp 0 → 78%.
+  O que sobra é julgamento em B1: keyword stuffing, hedging/contradição, ciência errada com palavras certas.
+
+### Fase 4 — julgamento em explicações
+
+### Run 35 — `marker-statements` (points + 2 linhas de julgamento) ⭐ melhor
+- **Config:** gemma4:e4b · `marker-statements` · `numeric,a1check,subst,implied,sum` · temp 0 · n=60 · `62069e3` (limpo) · 12 min.
+- **O que mudou (vs run 34):** só o prompt, +2 linhas:
+  *"A point needs a statement of what happens; a bare keyword or a list of words earns 0."* e
+  *"If the answer says two contradicting things about a point, that point earns 0."*
+- **Por quê:** keyword stuffing e contradições eram a maior fatia das discordâncias restantes (therm-*).
+- **Resultado:** acordo 78,3% → **81,7%** · por parte 80,0% → 84,3% · por ponto 84,4% → **87,6%** · MAE 0,37 → 0,32 ·
+  bias +0,20 → **+0,08** · 0 parse failures · 12 s/resposta. Clear **89,5%** (n=38), grey 68,2% (n=22, bias 0).
+- **Casos:** ✅ therm-001-a04 (keyword stuffing), therm-001-a05 (G, *Cold flows in*), therm-001-a10 (partículas erradas) ·
+  ❌ therm-003-a05 (G, *Shiny means good absorber*: 0 vs 1) · therm-003-a09 2 → 1 (ref 0, mais perto) ·
+  dens-002-a06 2 → 1 (G, ref 5, mais longe).
+- **Restam 11:** dens-002-a02, -a05 (7 vs 6: método de (c)), dens-002-a06 (G), therm-001-a03 (G), -a07 (hedging),
+  -a08 (G), therm-002-a04 (G, keyword stuffing, 3 vs 0), -a06 (G, hedging), -a08 (G, *Particles get lighter*),
+  therm-003-a05 (G), -a09 (keyword stuffing, 1 vs 0).
+- **Conclusão:** **melhorou.** Ao contrário do `marker-rules` (6 regras gerais), duas linhas curtas e
+  concretas funcionam no gemma de 4B. **Nova melhor config.**
+
+### Run 36 — `think=on` sobre a melhor config (incompleta)
+- **Config:** igual à run 35, mas **think on** · `max_tokens` 3072 · `num_ctx` 6144 (só tetos, para não cortar).
+- **O que mudou (vs run 35):** só o think (os tetos não afetam a saída se não houver corte).
+- **Por quê:** os erros restantes são de julgamento com formato OK — o caso em que raciocinar pode ajudar.
+- **Resultado:** **interrompida na 12ª resposta (PC desligado a meio da run), nunca fechada** (sem score do Lab).
+  - dens-001-a01..a10: as 10 notas **idênticas** às da run 35 (que já acertava 100% de dens-001), 0 cortes.
+  - Custo: ~120 s/resposta (**~10×** a run 35), ~750 tokens gerados e ~2 300 caracteres de thinking por resposta.
+  - dens-002-a01: 259 s e saída vazia (parse failure `missing point b.1`); dens-002-a02: *Ollama not responding*
+    (conexão recusada) — efeito do desligamento do PC, não falha do modelo.
+- **Conclusão:** **inconclusiva.** Nas respostas medidas não mudou nada, a 10× o custo. Repetir com as 60
+  (~2 h) ou só onde estão os erros (`--question therm-001`, `therm-002`, `therm-003`, dens-002).
+  A run 36 ficou **aberta** no Lab.
+
+### Fase 5 — o que vale o mark scheme
+
+### Run 37 — sem mark scheme (`--profile noscheme`)
+- **Config:** gemma4:e4b · `marker-noscheme` · **scheme off** · sem post · temp 0 · think off · n=60 · `e82948e` (sujo: código do modo sem scheme ainda por commitar).
+- **O que mudou (vs run 35):** o modelo não vê o scheme (enunciado + marks por parte + resposta). Implica também prompt
+  sem as frases que citam o scheme, layout só com totais e post desligado (todas as regras leem o scheme).
+  O harness nem pede `/scheme` ao Lab; a run vai com `usedMarkingScheme=false`.
+- **Por quê:** saber se usar o scheme é "batota" e quanto ele vale.
+- **Resultado:** acordo total **43,3%** · por parte 50% · MAE 0,78 · bias +0,08 · 0 parse failures · ~10 s/resposta.
+  Clear 58% (n=38), grey 18% (n=22). Por questão: dens-001 30%, dens-002 40%, dens-003 60%, therm-001 20%, therm-002 40%, therm-003 70%.
+  Erro dos dois lados: 15 abaixo, 26 certas, 19 acima (o bias ≈ 0 engana).
+- **Casos:** 34 discordâncias. Erra 25 que a run 35 acerta, por exemplo dens-001-a03 (fórmula invertida: 1 vs 0),
+  dens-001-a06 (resposta certa com método errado: 1 vs 3), dens-003-a03 (sem desenvolvimento: 0 vs 3) e
+  therm-001-a06 (inglês como 2.ª língua: 1 vs 3). Acerta só 2 que a run 35 erra (dens-002-a05; therm-003-a05, G).
+- **Conclusão:** sem scheme fica a 4 pp do "dar sempre nota cheia" (39%). O modelo não conhece as convenções da
+  Cambridge (C1/A1) nem que ideias valem marca nas explicações. Usar o scheme é a tarefa, não batota.
+
+### Run 38 — replay da 35 sem post
+- **O que mudou (vs run 35):** só o post (desligado); mesmas saídas do modelo.
+- **Por quê:** isolar o efeito do scheme. A 37 não pode ter post, por isso a comparação justa é 37 vs 38.
+- **Resultado:** acordo total **65%** · por parte 70% · por ponto 83% · MAE 0,50 · bias +0,03. Clear 74%, grey 50%.
+  dens-003 cai para 30% (sem `numeric`, o modelo tira o A1 a 13,6 e a 13 600 kg/m³).
+- **Conclusão:** decomposição com o mesmo modelo e as mesmas 60 respostas: nota cheia 39% → sem scheme 43% →
+  **scheme +22 pp** (65%) → **post +17 pp** (82%).
+
+---
+
+## Correções ao diário anterior (feitas ao reorganizar run a run)
+
+- Run 9: o diário dizia "6 discordâncias"; são **3 de total** + 4 só de ponto.
+- Run 16 usou o `numeric` **novo** (commit `e172c4c`), não o antigo; a comparação justa com o compact é a run 21, não a 13.
+- Fase 3 (compact): o diário dizia "nenhuma nova discordância"; no compact há 1 (dens-002-a08, grey). No points, de fato nenhuma.
+- Run 406 (`marker-full` + think, 10/10 cortadas) não estava registrada.
+
+## Mudanças sem run (infraestrutura, 2026-11-11)
+
+- **Perfis em `profiles.toml`:** CLI `--profile` + overrides; perfil, temperatura, num_ctx, think e prompt completo gravados na run.
+- **M4 backend do tutor:** escada de pistas (tentativa 1→nível 0 … 4+/reveal→3), leak check determinístico
+  (valor final A1 com nível<3; n-grama de 6 palavras do scheme; linha "MARK SCHEME") com 1 regeneração e fallback,
+  streaming NDJSON, teste de contrato (nenhuma rota do aluno devolve scheme). Smoke real: o leak check pegou um
+  vazamento ao vivo e a regeneração entregou feedback limpo.
+- **M5 UI do aluno:** JS puro, streaming, marks ocultas até o nível 3. Fórmulas vêm com LaTeX cru.
+- Tutor/painel/UI saíram do escopo na Fase 2 (não entram na nota); código preservado na tag `v0-tutor-completo`.
+- Higiene: não usar schemes de questões avaliadas como exemplos few-shot.
+
+---
+
+*Próximas runs entram no fim do "Registro run a run", com a comparação run vs. run e os casos que viraram.*

@@ -53,15 +53,18 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
     if replay is not None:
         chat = replay_chat(replay)
         p = {**replay["profile"], "post": p.get("post", ""), "profile": p["profile"]}
+    with_scheme = p.get("scheme", "on") != "off"
+    if rules and not with_scheme:
+        raise ValueError("post rules read the mark scheme: use --post '' with --scheme off")
     template = replay["template"] if replay else prompt.load_template(p["prompt"])
     commit, dirty = config.git_state()
     settings = {k: p.get(k) for k in ("think", "temperature", "num_ctx", "max_tokens",
-                                      "keep_alive", "profile", "post")}
+                                      "keep_alive", "profile", "post", "scheme")}
     if replay:
         settings["replayOf"] = replay["lab_run_id"]
     lab_run = lab.create_run(
         harnessName=HARNESS_NAME, gitCommit=commit, dirty=dirty, model=p["model"],
-        modelSettings=settings, split="open", usedMarkingScheme=True,
+        modelSettings=settings, split="open", usedMarkingScheme=with_scheme,
         promptTemplate=template, notes=notes or f"prompt={p['prompt']}", extra={"limit": p["limit"]})
     run_id, version = lab_run["runId"], lab_run["datasetVersion"]
 
@@ -85,6 +88,7 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
     questions: dict[str, dict] = {}
     log(f"Lab run {run_id} · {len(answers)} respostas · {p['model']} · prompt {p['prompt']}"
         + (f" · post {','.join(rules)}" if rules else "")
+        + ("" if with_scheme else " · SEM mark scheme")
         + (f" · replay da run {replay['lab_run_id']}" if replay else ""))
 
     t_run = time.perf_counter()
@@ -92,15 +96,15 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
         for n, a in enumerate(answers, 1):
             qid = a["questionId"]
             if qid not in questions:
-                questions[qid] = lab.question(qid, run_id)
+                questions[qid] = lab.question(qid, run_id, with_scheme=with_scheme)
             q = questions[qid]
-            text = prompt.render(template, q, a["lines"])
+            text = prompt.render(template, q, a["lines"], with_scheme)
             try:
                 kw = {"answer_id": a["id"], "repeat": repeat} if replay else {}
                 out = chat(text, model=p["model"], think=p["think"] == "on",
                            temperature=float(p["temperature"]), num_ctx=int(p["num_ctx"]),
                            max_tokens=int(p["max_tokens"]), keep_alive=p["keep_alive"], **kw)
-                parsed, reason = prompt.parse(out["text"], q, a["lines"])
+                parsed, reason = prompt.parse(out["text"], q, a["lines"], with_scheme)
             except llm.LLMError as e:
                 out, parsed, reason = {"text": "", "error": str(e)}, None, str(e)
             model_parsed = parsed
@@ -143,7 +147,8 @@ def summary_row(rec: dict) -> dict:
     m = [a["metrics"] for a in rec["answers"] if a["metrics"].get("total_ms")]
     avg = lambda k: sum(x.get(k) or 0 for x in m) / len(m) if m else 0  # noqa: E731
     return {"run": rec["lab_run_id"], "model": rec["profile"]["model"],
-            "prompt": rec["profile"]["prompt"] + (f"+{rec['profile']['post']}" if rec["profile"].get("post") else ""),
+            "prompt": rec["profile"]["prompt"] + (f"+{rec['profile']['post']}" if rec["profile"].get("post") else "")
+                      + (" (sem scheme)" if rec["profile"].get("scheme") == "off" else ""),
             "think": rec["profile"]["think"],
             "n": len(rec["answers"]), **{k: o.get(k) for k in SCORE_KEYS},
             "s/answer": round(avg("total_ms") / 1000, 1), "tok/s": round(avg("tokens_per_s"), 1),
@@ -190,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     for flag in ("model", "prompt", "keep_alive", "question", "post"):
         ap.add_argument(f"--{flag.replace('_', '-')}", dest=flag)
     ap.add_argument("--think", choices=["on", "off"])
+    ap.add_argument("--scheme", choices=["on", "off"], help="off = the model never sees the mark scheme")
     ap.add_argument("--limit", type=int, help="max answers (0 = all)")
     ap.add_argument("--repeats", type=int)
     ap.add_argument("--num-ctx", type=int, dest="num_ctx")

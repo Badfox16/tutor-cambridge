@@ -62,9 +62,12 @@ class Lab:
         return self._req("GET", "/answers", runId=run_id, questionId=question_id,
                          pageSize=500)["answers"]
 
-    def question(self, qid: str, run_id: int) -> dict:
-        """Public question merged with its scheme points (the public one has none)."""
+    def question(self, qid: str, run_id: int, with_scheme: bool = True) -> dict:
+        """Public question merged with its scheme points (the public one has none).
+        with_scheme=False: the public question only; the scheme is never fetched."""
         q = self._req("GET", f"/questions/{qid}", runId=run_id)["question"]
+        if not with_scheme:
+            return q
         scheme = self._req("GET", f"/questions/{qid}/scheme", runId=run_id)["scheme"]
         return merge_scheme(q, scheme)
 

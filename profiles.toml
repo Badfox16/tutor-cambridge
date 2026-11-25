@@ -39,3 +39,11 @@ temperature = 0.0
 prompt = "marker-statements"  # points + "statement, not keyword" + "contradiction = 0" (B1 judgment)
 post = "numeric,a1check,subst,implied,sum"
 temperature = 0.0
+
+[noscheme]
+# Sem mark scheme: o modelo só vê enunciado, marks por parte e resposta.
+# Mede quanto o scheme ajuda. Sem post (todas as regras leem o scheme); o Lab só compara totais.
+prompt = "marker-noscheme"   # = statements sem as linhas que citam o scheme
+scheme = "off"
+post = ""
+temperature = 0.0

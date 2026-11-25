@@ -26,6 +26,24 @@ CLEAN = ("b.1: 1\nb.2: 1\nb.3: 1\nMARK b: 3 / 3\nc.1: 1\nc.2: 0\nMARK c: 1 / 2\n
          "REASON: density right; averaging point missed.")
 
 
+class TestNoScheme(unittest.TestCase):
+    def test_render_has_no_scheme(self):
+        text = render(load_template("marker-noscheme"), QUESTION, ANSWER, with_scheme=False)
+        for a in ANSWER.values():  # the student's own words may repeat scheme numbers
+            text = text.replace(a, "")
+        self.assertNotIn("MARK SCHEME", text)
+        self.assertNotIn("b.1", text)
+        for line in QUESTION["lines"]:
+            for p in line.get("points", []):
+                self.assertNotIn(p["text"], text)
+        self.assertIn("MARK b: <total> / 3", text)
+
+    def test_parse_totals_only(self):
+        parsed, reason = parse("MARK b: 2 / 3\nMARK c: 5 / 2\nREASON: ok", QUESTION, ANSWER, with_scheme=False)
+        self.assertEqual(parsed, {"b": {"total": 2}, "c": {"total": 2}})
+        self.assertEqual(parse("REASON: ok", QUESTION, ANSWER, with_scheme=False)[0], None)
+
+
 class TestRender(unittest.TestCase):
     def test_keys(self):
         self.assertEqual(point_key("b", 0), "b.1")

@@ -27,8 +27,11 @@ class FakeLab:
         return [f["answer"] for f in self.items
                 if not question_id or f["answer"]["questionId"] == question_id]
 
-    def question(self, qid, run_id):
+    def question(self, qid, run_id, with_scheme=True):
         f = next(f for f in self.items if f["question"]["id"] == qid)
+        if not with_scheme:
+            self.public_only = True
+            return f["question"]
         return merge_scheme(f["question"], f["scheme"])
 
     def submit(self, run_id, results):
@@ -101,6 +104,26 @@ class TestRun(unittest.TestCase):
                          [a["raw"] for a in first["answers"]])
         self.assertEqual(lab.created["modelSettings"]["post"], "sum")
         self.assertEqual(rec["replay_of"], 7)
+
+    def test_no_scheme_run_sends_totals_only(self):
+        lab = FakeLab()
+        p = {**self.profile, "scheme": "off", "prompt": "marker-noscheme", "post": ""}
+        rec = run.run(p, lab=lab, chat=full_marks_chat, log=lambda *_: None)
+        self.assertFalse(lab.created["usedMarkingScheme"])
+        self.assertTrue(lab.public_only)
+        scheme_texts = [pt["text"] for f in FIXTURE["fixtures"]
+                        for line in f["scheme"]["lines"] for pt in line["points"]]
+        for r in lab.submitted:
+            self.assertFalse(r["parseFailed"])
+            self.assertNotIn("MARK SCHEME", r["prompt"])
+            self.assertFalse(any(t in r["prompt"] for t in scheme_texts))
+            self.assertTrue(all(set(v) == {"total"} for v in r["lines"].values()))
+        self.assertEqual(len(rec["answers"]), 2)
+
+    def test_no_scheme_refuses_post_rules(self):
+        p = {**self.profile, "scheme": "off", "post": "numeric"}
+        with self.assertRaises(ValueError):
+            run.run(p, lab=FakeLab(), chat=full_marks_chat, log=lambda *_: None)
 
     def test_spread_sample(self):
         self.assertEqual(run.spread(list(range(60)), 4), [0, 15, 30, 45])
