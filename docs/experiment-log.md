@@ -384,6 +384,18 @@ Ordem: numeric → a1check → subst → implied → sum.
 - **Conclusão:** decomposição com o mesmo modelo e as mesmas 60 respostas: nota cheia 39% → sem scheme 43% →
   **scheme +22 pp** (65%) → **post +17 pp** (82%).
 
+### Fase 6 — só prompt (fase 1 da avaliação)
+
+### Run 40 — `marker-calc` (statements + 2 linhas A1/C1 em texto)
+- **Config:** gemma4:e4b · `marker-calc` · sem post · temp 0 · think off · n=60 · `27dc013` (limpo) · 13 min.
+- **O que mudou (vs run 38):** só o prompt, +2 linhas: A1 vale se arredonda ao valor do scheme ou é a mesma grandeza
+  noutra unidade (0 se difere, mesmo por potência de dez); A1 dado → todos os C1; C1 de substituição exige os números do scheme.
+  Exemplos com ferro (7,9 g/cm³), fora do dataset.
+- **Resultado:** acordo total **65%** (= run 38) · por parte 69% · por ponto 83% · MAE 0,50 · bias +0,03 · 0 parse failures.
+- **Casos:** ✅ dens-003-a05, dens-003-a06, therm-003-a09 · ❌ dens-002-a08, therm-003-a02, therm-003-a03.
+  Continua a negar A1 a 13,6 (dens-003-a01, -a09, -a10) e a não aplicar o C1 implícito (dens-001-a06, dens-003-a07).
+- **Conclusão:** **neutro.** Confirma o [10]: o gemma de 4B não aplica regras de marking escritas como regra.
+
 ---
 
 ## Correções ao diário anterior (feitas ao reorganizar run a run)
