@@ -44,6 +44,10 @@ temperature = 0.0
 prompt = "marker-check"  # statements + linha CHECK do A1 (conta à vista); melhor da fase 1 (run 44, 75%)
 temperature = 0.0
 
+[subst]
+prompt = "marker-subst"  # check v3 + linha SUBST quando o A1 não bate (C1 de substituição)
+temperature = 0.0
+
 [noscheme]
 # Sem mark scheme: o modelo só vê enunciado, marks por parte e resposta.
 # Mede quanto o scheme ajuda. Sem post (todas as regras leem o scheme); o Lab só compara totais.
