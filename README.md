@@ -46,7 +46,7 @@ python -m harness.run --question dens-001               # só uma questão
 python -m harness.run --profile qwen --notes "qwen vs gemma, mesmo prompt"
 python -m harness.run --prompt marker-full --notes "prompt full vs compact"
 python -m harness.run list                              # tabela comparando as runs
-python -m harness.run --post numeric,implied,sum        # regras da Cambridge em código
+python -m harness.run --post numeric,implied,sum        # regras em código: SÓ na fase 2 (fase 1 = só prompt)
 python -m harness.run replay 9 --post implied           # re-marca a run 9 sem chamar o modelo
 python -m unittest discover -s tests -t .               # testes (sem Lab/Ollama)
 ```
@@ -70,6 +70,8 @@ mais rápido; teste-os com `--model <tag>`.
 ## Higiene de experimento
 
 - Sempre `split: "open"` (o harness fixa isso).
+- **Fase 1 = só prompt.** Regras em código (`--post`, `harness/post.py`) contam como tooling/cheating;
+  nenhum perfil as liga. Ficam guardadas para a fase 2.
 - Uma mudança por vez (modelo **ou** prompt **ou** think), descrita em `--notes`.
 - Poucas respostas = muito ruído: compare runs com o mesmo `--limit`/`--question`.
 - Registre cada conclusão em `docs/experiment-log.md`.

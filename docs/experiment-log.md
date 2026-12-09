@@ -404,6 +404,14 @@ Ordem: numeric → a1check → subst → implied → sum.
 - Tutor/painel/UI saíram do escopo na Fase 2 (não entram na nota); código preservado na tag `v0-tutor-completo`.
 - Higiene: não usar schemes de questões avaliadas como exemplos few-shot.
 
+## Decisão: fase 1 só com prompt (2026-12-09)
+
+- Tooling (regras determinísticas do `post.py`) é considerado cheating na primeira fase: o marking tem de vir
+  todo do prompt. `post` saiu dos perfis `points` e `statements`.
+- Linha de base honesta da fase 1: **run 38 (statements sem post) = 65%**, não os 82% da run 35.
+  Os +17 pp do post só contam na fase 2. Ganhos agora têm de vir do prompt (ex.: pôr as convenções
+  numeric/implied/sum em texto no prompt).
+
 ---
 
 *Próximas runs entram no fim do "Registro run a run", com a comparação run vs. run e os casos que viraram.*
