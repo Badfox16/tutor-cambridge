@@ -396,6 +396,17 @@ Ordem: numeric → a1check → subst → implied → sum.
   Continua a negar A1 a 13,6 (dens-003-a01, -a09, -a10) e a não aplicar o C1 implícito (dens-001-a06, dens-003-a07).
 - **Conclusão:** **neutro.** Confirma o [10]: o gemma de 4B não aplica regras de marking escritas como regra.
 
+### Run 41 — `marker-check` (linha CHECK explícita para cada A1)
+- **Config:** como a run 40 · `marker-check` · `c7559fa`.
+- **O que mudou (vs run 40):** antes das notas o modelo escreve `CHECK <A1 key>: student <v> -> rounded <v> | scheme <v> | equal: yes/no`;
+  "se igual: A1=1 e todos os C1=1; se não: A1=0".
+- **Resultado:** acordo total **53%** · por ponto **86%** (83% na 40) · **15 parse failures** (todos `missing point <A1>`).
+  Nas 45 parseadas, 71% de acordo.
+- **Casos:** as CHECK estão certas (13,6 → 14 → yes; 0,14 → no). O modelo achou que a CHECK substituía a linha do A1 e omitiu-a,
+  mas os totais saíram certos (dens-003-a01 3/3, dens-002-a04 2/3). Erra ainda dens-003-a06 (não converte kg/m³).
+- **Conclusão:** **promissor, formato a corrigir.** A conta explícita funciona onde a regra escrita (run 40) não funcionou.
+  Próxima: CHECK sem a chave do ponto e "escreva TODAS as linhas, inclusive A1".
+
 ---
 
 ## Correções ao diário anterior (feitas ao reorganizar run a run)
