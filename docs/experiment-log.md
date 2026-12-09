@@ -418,6 +418,16 @@ Ordem: numeric → a1check → subst → implied → sum.
 - **Conclusão:** **melhorou** +5 pp. Fazer a conta à vista funciona; enunciar a regra (run 40) não. Ainda falta converter
   kg/m³ (dens-003-a06) e o C1 implícito com fórmula errada (dens-001-a06, G).
 
+### Run 44 — `marker-check` v3 (CHECK só com A1; "x or y" não é igual) ⭐ melhor da fase 1
+- **Config:** perfil `check` · `a21022b` (limpo) · 17 min. A run 43 (mesma config) foi cortada na resposta 45 (PC desligado), sem score.
+- **O que mudou (vs run 42):** 2 frases na instrução da CHECK: "só se o scheme tem A1" e "dois valores finais diferentes não são iguais".
+- **Resultado:** acordo total **75%** · por parte 77% · por ponto 88% · MAE 0,35 · bias +0,05 · 0 parse failures.
+- **Casos vs run 42:** ✅ dens-001-a09 (`2.4 or 0.42 … equal: no`), therm-001-a07, therm-003-a02, -a03, -a04 ·
+  ❌ dens-002-a09 (C1 de substituição com números errados), therm-002-a04 (G, keyword stuffing, oscila entre runs).
+- **Nota:** a therm-003 ainda escreve CHECK (a linha está fixa no layout), mas agora "0 | 0", inofensiva.
+- **Restam no cálculo:** dens-003-a06 (`13600 kg/m³ -> 13600 kg/m³ | equal: no`: não converte) e dens-001-a06
+  (CHECK `equal: yes`, mas C1 = 0: a consequência numa frase à parte não pega).
+
 ---
 
 ## Correções ao diário anterior (feitas ao reorganizar run a run)

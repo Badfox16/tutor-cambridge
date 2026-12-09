@@ -41,7 +41,7 @@ prompt = "marker-statements"  # points + "statement, not keyword" + "contradicti
 temperature = 0.0
 
 [check]
-prompt = "marker-check"  # statements + linha CHECK do A1 (conta à vista); melhor da fase 1 (run 42, 70%)
+prompt = "marker-check"  # statements + linha CHECK do A1 (conta à vista); melhor da fase 1 (run 44, 75%)
 temperature = 0.0
 
 [noscheme]
