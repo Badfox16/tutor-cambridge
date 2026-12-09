@@ -407,6 +407,17 @@ Ordem: numeric → a1check → subst → implied → sum.
 - **Conclusão:** **promissor, formato a corrigir.** A conta explícita funciona onde a regra escrita (run 40) não funcionou.
   Próxima: CHECK sem a chave do ponto e "escreva TODAS as linhas, inclusive A1".
 
+### Run 42 — `marker-check` v2 (CHECK sem chave + "escreva TODAS as linhas") ⭐ melhor da fase 1
+- **Config:** como a run 41 · `4073983` (limpo) · 15 min (15 s/resposta, +3 s pela linha CHECK).
+- **O que mudou (vs run 41):** só o formato: `CHECK:` sem chave de ponto e "write EVERY row of the layout, the A1 rows too".
+- **Resultado:** acordo total **70%** (65% na 38) · por parte 73% · por ponto **88%** · MAE 0,38 · bias −0,02 · **0 parse failures**.
+- **Casos vs run 38:** ✅ dens-002-a02, dens-003-a01, -a05, -a07, -a09, -a10, therm-002-a04, therm-003-a09 ·
+  ❌ dens-001-a09 (hesita "2.4 or 0.42": a CHECK pegou só o 2.4), dens-002-a08 (G), therm-003-a02, -a03, -a04.
+- **Por que as therm-003:** a questão não tem A1, mas o modelo escreve uma CHECK inventada
+  ("student 0 | scheme 1 | equal: no") e zera os pontos.
+- **Conclusão:** **melhorou** +5 pp. Fazer a conta à vista funciona; enunciar a regra (run 40) não. Ainda falta converter
+  kg/m³ (dens-003-a06) e o C1 implícito com fórmula errada (dens-001-a06, G).
+
 ---
 
 ## Correções ao diário anterior (feitas ao reorganizar run a run)

@@ -40,6 +40,10 @@ prompt = "marker-statements"  # points + "statement, not keyword" + "contradicti
 # post removido: fase 1 = só prompt (tooling conta como cheating). Fase 2: --post numeric,a1check,subst,implied,sum
 temperature = 0.0
 
+[check]
+prompt = "marker-check"  # statements + linha CHECK do A1 (conta à vista); melhor da fase 1 (run 42, 70%)
+temperature = 0.0
+
 [noscheme]
 # Sem mark scheme: o modelo só vê enunciado, marks por parte e resposta.
 # Mede quanto o scheme ajuda. Sem post (todas as regras leem o scheme); o Lab só compara totais.
