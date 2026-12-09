@@ -439,6 +439,19 @@ Ordem: numeric → a1check → subst → implied → sum.
   dens-001-a06 continua com C1 = 0 mesmo com `every C1 = 1` escrito.
 - **Conclusão:** **piorou. Revertido para a v3.** A CHECK tem de ser curta; um modelo de 4B não aguenta um raciocínio de 4 passos numa linha.
 
+### Run 46 — `marker-subst` (check v3 + linha SUBST quando o A1 não bate)
+- **Config:** perfil `subst` · `1214f0c` (limpo) · 14 min.
+- **O que mudou (vs run 44):** quando `equal: no`, o modelo escreve `SUBST: student <números> | scheme <números> | same: yes/no`;
+  o C1 de substituição só vale com os mesmos números.
+- **Resultado:** acordo total **57%** (75% na 44) · por ponto 80% · MAE 0,63 · bias **+0,21** · 3 parse failures.
+- **Casos vs run 44:** ✅ dens-002-a09, therm-003-a05 · ❌ 13, a maioria **therm** (sem CHECK nem SUBST: o texto extra deixou
+  o modelo mais generoso nos B1) e dens-001-a09 (`2.4 or 0.42 … equal: yes` outra vez).
+- **A SUBST em si:** acerta muitas comparações, mas o modelo não as segue (dens-003-a08 `same: no` e C1 = 1) e erra
+  outras (dens-001-a10 `0.984 | 98.4 | same: yes`). Em 3 respostas copiou o `SUBST (only if not equal)` do template e falhou o parse.
+- **Conclusão:** **piorou. Descartado; o `marker-check` v3 continua o melhor (75%).**
+  Lição: com temp 0, uma frase sobre cálculo mexe nas notas das explicações. O prompt é muito sensível,
+  por isso diferenças de ±5 pp entre variantes estão perto do ruído.
+
 ---
 
 ## Correções ao diário anterior (feitas ao reorganizar run a run)
