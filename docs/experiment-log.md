@@ -428,6 +428,17 @@ Ordem: numeric → a1check → subst → implied → sum.
 - **Restam no cálculo:** dens-003-a06 (`13600 kg/m³ -> 13600 kg/m³ | equal: no`: não converte) e dens-001-a06
   (CHECK `equal: yes`, mas C1 = 0: a consequência numa frase à parte não pega).
 
+### Run 45 — `marker-check` v4 (conversão de unidade + consequência na linha CHECK)
+- **Config:** perfil `check` · `bc8f314` (limpo) · 17 min.
+- **O que mudou (vs run 44):** a CHECK ganhou `-> in scheme unit <v>` e `-> A1 = <1/0>, every C1 = 1 if yes`.
+- **Resultado:** acordo total **67%** (75% na 44) · por ponto 86% · 0 parse failures.
+- **Casos vs run 44:** ✅ dens-003-a06 (converte 13600 kg/m³ → 13,6), therm-002-a04 (G) ·
+  ❌ dens-003-a01, -a05, -a07, therm-001-a04, -a05, therm-003-a03, -a06.
+- **Por quê:** o passo "in scheme unit" virou "corrigir para o valor do scheme" (`89 -> 8.9 | equal: yes`, `0.14 -> 14 | equal: yes`);
+  na linha mais longa o modelo perde o fio (`13.6 -> 14 | equal: no`); `every C1 = 0` contamina as therm.
+  dens-001-a06 continua com C1 = 0 mesmo com `every C1 = 1` escrito.
+- **Conclusão:** **piorou. Revertido para a v3.** A CHECK tem de ser curta; um modelo de 4B não aguenta um raciocínio de 4 passos numa linha.
+
 ---
 
 ## Correções ao diário anterior (feitas ao reorganizar run a run)

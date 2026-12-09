@@ -7,7 +7,7 @@ If it equals: A1 = 1 and every C1 of that part = 1, whatever the working. If not
 Totals cannot exceed the part's marks. Replace each <...> with the mark (number only, no brackets).
 Reply in this layout (no other text). After the CHECK lines, write EVERY row of the layout, the A1 rows too:
 
-CHECK: student <value unit> -> in scheme unit <value unit> -> rounded <value unit> | scheme <value unit> | equal: <yes/no> -> A1 = <1/0>, every C1 = 1 if yes
+CHECK: student <value unit> -> rounded <value unit> | scheme <value unit> | equal: <yes/no>
 {{layout}}
 REASON: <one short sentence>
 
