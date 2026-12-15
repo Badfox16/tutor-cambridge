@@ -1,7 +1,7 @@
 # tutor-cambridge
 
-Harness de **marker** para Cambridge IGCSE Physics 0625: um modelo local (Ollama)
-corrige respostas de alunos contra o mark scheme, e o **Marking Lab** dá a nota
+Harness de **marker** para Cambridge IGCSE Physics 0625: um modelo (GLM 5.3 Flash via
+LiteLLM/Together, ou local via Ollama) corrige respostas de alunos contra o mark scheme, e o **Marking Lab** dá a nota
 contra a referência. Cada participante tenta a sua abordagem; o Lab é o juiz comum.
 
 > A versão anterior (tutor socrático, painel, UI do aluno) está guardada na tag
@@ -13,7 +13,7 @@ contra a referência. Cada participante tenta a sua abordagem; o Lab é o juiz c
 harness/
   config.py   .env + perfis (profiles.toml)
   lab.py      cliente do Marking Lab
-  llm.py      chamada ao Ollama + métricas (load, prefill, tok/s, TTFT, cut-off)
+  llm.py      chamada ao Ollama ou ao LiteLLM (`together_ai/...`) + métricas (load, prefill, tok/s, TTFT, cut-off)
   prompt.py   render do prompt + parser da resposta (mesmo layout do Lab)
   post.py     regras determinísticas da Cambridge depois do parse (numeric, implied, sum)
   run.py      CLI: faz a run, grava runs/<id>.json, imprime o resumo
@@ -36,13 +36,14 @@ cp .env.example .env                # ponha a chave do Lab local (../marking-lab
 ## Uso
 
 1. Suba o Lab local (outro terminal): `cd ../marking-lab-server && npm run dev`
-2. Garanta o Ollama no ar: `ollama ps`
+2. Modelo: o padrão (GLM) precisa de `LITELLM_KEY` no `.env`; para os perfis locais, `ollama ps`
 3. Rode:
 
 ```bash
-python -m harness.run                                   # perfil [default], 5 respostas
+python -m harness.run                                   # perfil [default]: GLM, todas as respostas, 8 em paralelo
 python -m harness.run --limit 2 --notes "teste rápido"
 python -m harness.run --question dens-001               # só uma questão
+python -m harness.run --profile gemma                    # local (Ollama), 5 respostas, sem paralelo
 python -m harness.run --profile qwen --notes "qwen vs gemma, mesmo prompt"
 python -m harness.run --prompt marker-full --notes "prompt full vs compact"
 python -m harness.run list                              # tabela comparando as runs
@@ -58,9 +59,18 @@ O JSON em `runs/` guarda tudo: perfil, template, prompt e resposta crua de cada
 resposta, métricas e o score completo do Lab. O painel do Lab
 (http://localhost:3000) também mostra as runs.
 
-## Hardware (MX250, 2 GB de VRAM)
+## Modelo remoto (padrão)
 
-Modelo padrão: `gemma4:e4b` (~10 s/resposta, ~9 tok/s depois de carregado).
+`together_ai/zai-org/GLM-5.3-Flash` pelo proxy LiteLLM (`LITELLM_BASE`, `LITELLM_KEY`).
+Prompt `marker-strong` (regras Cambridge completas). O GLM sempre raciocina (não há como
+desligar pelo proxy): `max_tokens = 4096`; `think`, `num_ctx` e `keep_alive` são ignorados.
+`--concurrency N` só vale para modelos remotos; o Ollama roda sempre uma chamada por vez.
+Os perfis de variante de prompt (`check`, `statements`...) agora herdam o GLM; para rodá-los
+localmente: `--profile gemma --prompt marker-check`.
+
+## Hardware local (MX250, 2 GB de VRAM)
+
+Modelo local: `gemma4:e4b` (perfil `gemma`) (~10 s/resposta, ~9 tok/s depois de carregado).
 O `qwen3.5:9b` (perfil `qwen`) roda 94% na CPU: ~20 s/resposta, ~4 tok/s.
 O primeiro carregamento de qualquer modelo demora de 1,5 a 5 min. Por isso: `limit = 5` por padrão,
 `num_ctx = 4096`, `keep_alive = 10m` (evita recarregar entre respostas) e um

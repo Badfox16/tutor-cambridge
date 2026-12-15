@@ -14,6 +14,7 @@ import argparse
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from . import config, llm, post, prompt
@@ -58,7 +59,7 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
         raise ValueError("post rules read the mark scheme: use --post '' with --scheme off")
     template = replay["template"] if replay else prompt.load_template(p["prompt"])
     commit, dirty = config.git_state()
-    settings = {k: p.get(k) for k in ("think", "temperature", "num_ctx", "max_tokens",
+    settings = {k: p.get(k) for k in ("think", "temperature", "num_ctx", "max_tokens", "concurrency",
                                       "keep_alive", "profile", "post", "scheme")}
     if replay:
         settings["replayOf"] = replay["lab_run_id"]
@@ -91,45 +92,55 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
         + ("" if with_scheme else " · SEM mark scheme")
         + (f" · replay da run {replay['lab_run_id']}" if replay else ""))
 
+    for a in answers:
+        if a["questionId"] not in questions:
+            questions[a["questionId"]] = lab.question(a["questionId"], run_id, with_scheme=with_scheme)
+
+    def mark(a: dict, repeat: int):
+        """Model call + parse for one answer (runs in a worker thread)."""
+        q = questions[a["questionId"]]
+        text = prompt.render(template, q, a["lines"], with_scheme)
+        try:
+            kw = {"answer_id": a["id"], "repeat": repeat} if replay else {}
+            out = chat(text, model=p["model"], think=p["think"] == "on",
+                       temperature=float(p["temperature"]), num_ctx=int(p["num_ctx"]),
+                       max_tokens=int(p["max_tokens"]), keep_alive=p["keep_alive"], **kw)
+            parsed, reason = prompt.parse(out["text"], q, a["lines"], with_scheme)
+        except llm.LLMError as e:
+            out, parsed, reason = {"text": "", "error": str(e)}, None, str(e)
+        return text, out, parsed, reason
+
+    # Ollama runs one model call at a time on the laptop; only remote models go parallel.
+    workers = int(p.get("concurrency", 1)) if llm.is_remote(p["model"]) or replay else 1
     t_run = time.perf_counter()
     for repeat in range(1, int(p["repeats"]) + 1):
-        for n, a in enumerate(answers, 1):
-            qid = a["questionId"]
-            if qid not in questions:
-                questions[qid] = lab.question(qid, run_id, with_scheme=with_scheme)
-            q = questions[qid]
-            text = prompt.render(template, q, a["lines"], with_scheme)
-            try:
-                kw = {"answer_id": a["id"], "repeat": repeat} if replay else {}
-                out = chat(text, model=p["model"], think=p["think"] == "on",
-                           temperature=float(p["temperature"]), num_ctx=int(p["num_ctx"]),
-                           max_tokens=int(p["max_tokens"]), keep_alive=p["keep_alive"], **kw)
-                parsed, reason = prompt.parse(out["text"], q, a["lines"], with_scheme)
-            except llm.LLMError as e:
-                out, parsed, reason = {"text": "", "error": str(e)}, None, str(e)
-            model_parsed = parsed
-            parsed, changes = post.apply(parsed, q, a["lines"], rules)
+        with ThreadPoolExecutor(max(1, workers)) as pool:
+            marked = pool.map(lambda a: mark(a, repeat), answers)  # yields in answer order
+            for n, (a, (text, out, parsed, reason)) in enumerate(zip(answers, marked), 1):
+                qid, q = a["questionId"], questions[a["questionId"]]
+                model_parsed = parsed
+                parsed, changes = post.apply(parsed, q, a["lines"], rules)
 
-            result = {"answerId": a["id"], "datasetVersion": version, "repeat": repeat,
-                      "prompt": text, "rawOutput": out["text"], "reason": reason[:300],
-                      "parseFailed": parsed is None}
-            if parsed is not None:
-                result["lines"] = parsed
-            lab.submit(run_id, [result])
+                result = {"answerId": a["id"], "datasetVersion": version, "repeat": repeat,
+                          "prompt": text, "rawOutput": out["text"], "reason": reason[:300],
+                          "parseFailed": parsed is None}
+                if parsed is not None:
+                    result["lines"] = parsed
+                lab.submit(run_id, [result])
 
-            record["answers"].append({
-                "answerId": a["id"], "questionId": qid, "repeat": repeat,
-                "parsed": parsed, "model_parsed": model_parsed, "post_changes": changes,
-                "reason": reason, "raw": out["text"],
-                "metrics": {k: v for k, v in out.items() if k != "text"}})
-            save()
-            marks = ("  ".join(f"{k} {v['total']}" for k, v in parsed.items())
-                     if parsed else f"PARSE FAIL ({reason})")
-            secs = out.get("total_ms", 0) / 1000
-            log(f"  [{n}/{len(answers)}] {a['id']:<16} {marks:<28} "
-                f"{secs:6.1f} s  {out.get('tokens_per_s', 0):5.1f} tok/s"
-                + ("  CUT-OFF" if out.get("cut_off") else "")
-                + (f"  post: {'; '.join(changes)}" if changes else ""))
+                record["answers"].append({
+                    "answerId": a["id"], "questionId": qid, "repeat": repeat,
+                    "parsed": parsed, "model_parsed": model_parsed, "post_changes": changes,
+                    "reason": reason, "raw": out["text"],
+                    "metrics": {k: v for k, v in out.items() if k != "text"}})
+                save()
+                marks = ("  ".join(f"{k} {v['total']}" for k, v in parsed.items())
+                         if parsed else f"PARSE FAIL ({reason})")
+                secs = out.get("total_ms", 0) / 1000
+                log(f"  [{n}/{len(answers)}] {a['id']:<16} {marks:<28} "
+                    f"{secs:6.1f} s  {out.get('tokens_per_s', 0):5.1f} tok/s"
+                    + ("  CUT-OFF" if out.get("cut_off") else "")
+                    + (f"  post: {'; '.join(changes)}" if changes else ""))
 
     lab.close(run_id)
     score = lab.score(run_id)
@@ -198,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scheme", choices=["on", "off"], help="off = the model never sees the mark scheme")
     ap.add_argument("--limit", type=int, help="max answers (0 = all)")
     ap.add_argument("--repeats", type=int)
+    ap.add_argument("--concurrency", type=int, help="parallel model calls (remote models only)")
     ap.add_argument("--num-ctx", type=int, dest="num_ctx")
     ap.add_argument("--max-tokens", type=int, dest="max_tokens")
     ap.add_argument("--temperature", type=float)

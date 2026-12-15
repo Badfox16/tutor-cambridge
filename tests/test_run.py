@@ -77,6 +77,21 @@ class TestRun(unittest.TestCase):
         self.assertEqual(saved["lab_run_id"], 7)
         self.assertIsNotNone(saved["score"])
 
+    def test_parallel_keeps_answer_order(self):
+        import time
+        lab = FakeLab()
+        delays = iter([0.2, 0.0, 0.1, 0.0])
+
+        def slow_chat(text, **kw):
+            time.sleep(next(delays))  # earlier answers finish last
+            return full_marks_chat(text)
+
+        p = {**self.profile, "model": "together_ai/x", "concurrency": 4, "limit": 4}
+        rec = run.run(p, lab=lab, chat=slow_chat, log=lambda *_: None)
+        want = [a["id"] for a in run.spread(lab.answers(7), 4)]
+        self.assertEqual([r["answerId"] for r in lab.submitted], want)
+        self.assertEqual([a["answerId"] for a in rec["answers"]], want)
+
     def test_parse_failure_is_submitted_as_data(self):
         lab = FakeLab()
         rec = run.run(self.profile, lab=lab, log=lambda *_: None,

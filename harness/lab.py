@@ -37,7 +37,8 @@ class Lab:
         req = urllib.request.Request(
             f"{self.base}/api{path}" + (f"?{qs}" if qs else ""),
             data=None if body is None else json.dumps(body).encode(),
-            headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
+            headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json",
+                     "User-Agent": "tutor-cambridge"},  # Cloudflare blocks the urllib UA (1010)
             method=method)
         try:
             # long timeout: `next dev` compiles each route on its first request

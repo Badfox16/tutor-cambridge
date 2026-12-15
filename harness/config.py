@@ -28,6 +28,8 @@ _load_dotenv()
 MARKING_BASE = os.environ.get("MARKING_BASE", "http://localhost:3000").rstrip("/")
 MARKING_KEY = os.environ.get("MARKING_KEY", "")
 OLLAMA_BASE = os.environ.get("OLLAMA_BASE", "http://localhost:11434").rstrip("/")
+LITELLM_BASE = os.environ.get("LITELLM_BASE", "https://lite-llm.oficinadofuturo.org.mz").rstrip("/")
+LITELLM_KEY = os.environ.get("LITELLM_KEY", "")
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "600"))  # CPU offload is slow
 
 # Defaults for every profile; profiles.toml [default] and CLI flags override them.
@@ -40,6 +42,7 @@ DEFAULTS = {
     "max_tokens": 1024,
     "keep_alive": "10m",
     "repeats": 1,
+    "concurrency": 1,    # parallel model calls; used only for remote (LiteLLM) models
     "limit": 5,          # few answers per run: the laptop is slow
     "question": "",      # only answers of this question id ("" = any)
     "post": "",          # deterministic rules after parsing (harness/post.py), e.g. "numeric,implied,sum"

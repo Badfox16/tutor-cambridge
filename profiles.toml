@@ -1,24 +1,42 @@
 # Perfis de run. Uso:  python -m harness.run --profile <nome>
 # Todo perfil herda [default]; qualquer flag da CLI (--model, --limit...) sobrepõe.
 # Mude UMA coisa por vez entre runs e descreva-a em --notes.
-#
-# Máquina: MX250 com 2 GB de VRAM. Modelos de ~6 GB rodam quase todo na CPU
-# (lento: ~4 tok/s, cold start ~90 s). Por isso limit baixo e num_ctx 4096.
 
 [default]
-model = "gemma4:e4b"        # tag exata do Ollama (ollama list); ~2x mais rápido que o qwen aqui
-prompt = "marker-compact"   # arquivo em prompts/ (sem .txt)
-think = "off"               # "on" = modo raciocínio (bem mais lento)
-temperature = 0.2
+# GLM 5.3 Flash na Together, via proxy LiteLLM (LITELLM_KEY no .env). Remoto e rápido:
+# chamadas em paralelo e todas as respostas. Sempre raciocina (não dá para desligar pelo
+# proxy), por isso max_tokens alto; think/num_ctx/keep_alive são ignorados.
+model = "together_ai/zai-org/GLM-5.3-Flash"
+prompt = "marker-gmp2"      # arquivo em prompts/ (sem .txt); online 1159/1165/1167: média 86% (check: 72%)
+think = "off"
+temperature = 0.0
 num_ctx = 4096
-max_tokens = 1024
-keep_alive = "10m"          # mantém o modelo carregado entre respostas
+max_tokens = 16384         # 4096 cortava 3–12 respostas no meio do raciocínio
+keep_alive = "10m"
 repeats = 1
-limit = 5                   # respostas por run, espalhadas por todas as questões (0 = todas)
+limit = 0                   # 0 = todas as respostas
+concurrency = 8             # chamadas paralelas (só modelos remotos)
 question = ""               # ex.: "dens-001" para só uma questão
+
+# --- Modelos locais (Ollama). Máquina: MX250 com 2 GB de VRAM; modelos de ~6 GB rodam
+# quase todo na CPU (~4 tok/s, cold start ~90 s): limit baixo, num_ctx 4096, sem paralelo.
+# Para testar uma variante de prompt localmente: --profile gemma --prompt marker-check
+
+[gemma]
+model = "gemma4:e4b"
+prompt = "marker-compact"
+temperature = 0.2
+max_tokens = 1024
+limit = 5
+concurrency = 1
 
 [qwen]
 model = "qwen3.5:9b"
+prompt = "marker-compact"
+temperature = 0.2
+max_tokens = 1024
+limit = 5
+concurrency = 1
 
 [full-prompt]
 prompt = "marker-full"
@@ -55,3 +73,4 @@ prompt = "marker-noscheme"   # = statements sem as linhas que citam o scheme
 scheme = "off"
 post = ""
 temperature = 0.0
+
