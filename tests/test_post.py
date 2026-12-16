@@ -313,6 +313,28 @@ class TestDownRules(unittest.TestCase):
                             {"a": "240 × 12 = 2900 J"}, ["a1check"])
         self.assertEqual(out["a"]["marks"], [1, 1, 1])
 
+    def test_a1check_rejects_matching_number_with_wrong_unit(self):
+        question = {"lines": [{
+            "label": "a",
+            "marks": 3,
+            "answerLineUnit": "Ω",
+            "points": [
+                {"code": "C1", "marks": 1, "text": "6 ÷ 0.25"},
+                {"code": "C1", "marks": 1, "text": "6 ÷ 0.25"},
+                {"code": "A1", "marks": 1, "text": "24"},
+            ],
+        }]}
+        parsed = {"a": {"marks": [1, 1, 1], "total": 3}}
+
+        out, changes = post.apply(parsed, question, {"a": "R = 6 ÷ 0.25 = 24 V"},
+                                  ["a1check", "sum"])
+        self.assertEqual(out["a"]["marks"], [1, 1, 0])
+        self.assertIn("A1 1->0", changes[0])
+
+        out, _ = post.apply(parsed, question, {"a": "R = 6 ÷ 0.25 = 24"},
+                            ["a1check", "sum"])
+        self.assertEqual(out["a"]["marks"], [1, 1, 1])
+
     def test_ecf_restores_marks_from_explicit_carried_calculation(self):
         parsed = {"a": {"marks": [1, 1, 0], "total": 2},
                   "b": {"marks": [1, 0, 0], "total": 1}}

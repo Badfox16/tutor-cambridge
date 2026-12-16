@@ -89,6 +89,9 @@ confiável de casos grey; por isso o replay offline não apresenta essa divisão
 ## Modelo remoto (padrão)
 
 `together_ai/zai-org/GLM-5.3-Flash` pelo proxy LiteLLM (`LITELLM_BASE`, `LITELLM_KEY`).
+Aliases listados por `GET /v1/models` podem ser usados como
+`--model litellm/<model-id>`; por exemplo, `--model litellm/gemma4-e4b` envia
+`gemma4-e4b` sem alterações para o proxy. A chave LiteLLM vem do `.env`.
 Prompt `marker-strong` (regras Cambridge completas). O GLM sempre raciocina (não há como
 desligar pelo proxy): `max_tokens = 4096`; `think`, `num_ctx` e `keep_alive` são ignorados.
 `--concurrency N` só vale para modelos remotos; o Ollama roda sempre uma chamada por vez.

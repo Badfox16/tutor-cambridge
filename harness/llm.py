@@ -1,5 +1,5 @@
-"""Model chat with timing metrics: Ollama (native /api/chat) or, for models with a
-remote prefix like `together_ai/...`, the LiteLLM proxy (OpenAI-compatible).
+"""Model chat with timing metrics: Ollama (native /api/chat) or the LiteLLM proxy
+(OpenAI-compatible), using provider names or explicit `litellm/<model-id>` aliases.
 Both stream. Ollama reports durations in nanoseconds; everything here is milliseconds.
 """
 
@@ -28,6 +28,12 @@ def chat(prompt: str, *, model: str, think: bool = False, temperature: float = 0
 
     Retries only connection errors / 5xx (e.g. Ollama still starting).
     """
+    if model.startswith("litellm/"):
+        alias = model.removeprefix("litellm/")
+        if not alias:
+            raise LLMError("LiteLLM model ID missing after 'litellm/'")
+        return _chat_litellm(prompt, model=alias, think=think, temperature=temperature,
+                             max_tokens=max_tokens)
     if is_remote(model):
         return _chat_litellm(prompt, model=model, think=think, temperature=temperature, max_tokens=max_tokens)
     body = {"model": model, "messages": [{"role": "user", "content": prompt}],
@@ -70,10 +76,10 @@ def chat(prompt: str, *, model: str, think: bool = False, temperature: float = 0
 
 
 def is_remote(model: str) -> bool:
-    return model.split("/", 1)[0] in REMOTE_PREFIXES
+    return model.startswith("litellm/") or model.split("/", 1)[0] in REMOTE_PREFIXES
 
 
-REMOTE_PREFIXES = ("together_ai",)  # LiteLLM provider prefixes routed to config.LITELLM_BASE
+REMOTE_PREFIXES = ("together_ai",)  # Provider prefixes routed to config.LITELLM_BASE
 
 
 def _open(url: str, body: dict, headers: dict, name: str):

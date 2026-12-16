@@ -639,6 +639,112 @@ variante fica desativada. A chave correta do Lab local foi lida apenas em
 memória de `marking-lab-server/local-keys.txt`; não alterei `.env` nem o código
 do servidor.
 
+### Run 1315 — Gemma 4B via LiteLLM no Lab online (2026-12-16)
+
+- **Config:** `litellm/gemma4-e4b` · `marker-check` ·
+  `numeric,conflict,ecf,implied,sum` · temp 0 · think off · max tokens 1024 ·
+  concorrência 1 · split `open` · dataset v4 · n=30.
+- **O que mudou:** execução do setup Gemma ativo através do alias LiteLLM,
+  contra o servidor online. O endpoint disponibilizou 30 respostas: 10 cada
+  de `elec-101-v4`, `moti-101-v4` e `radi-101-v4` (não 60).
+- **Resultado:** acordo total **53,3% (16/30)** · por parte 71,1% · por ponto
+  85,7% · MAE 0,655 · bias +0,172 · 1 falha de parse · 1,8 s/resposta ·
+  74,5 tok/s. Acordo total por questão: eletricidade 60%, movimento 40%,
+  radiação 60%.
+- **Falha de parse:** `moti-101-c02-v4`, por omitir `MARK c:`.
+- **Conclusão:** LiteLLM e o alias `gemma4-e4b` funcionam de ponta a ponta. O
+  score é abaixo do resultado v2 do perfil Gemma, mas as questões e o dataset
+  são diferentes; não é uma comparação pareada nem evidência de regressão.
+  Guardar a run [1315](../runs/1315.json) como baseline v4 antes de ajustar o
+  prompt ou as regras neste dataset.
+
+### Runs 1347, 1349 e 1350 — `a1check` com validação de unidades
+
+- **Run 1347:** acrescentar `a1check` ao pós-processamento da 1315, mantendo
+  prompt, modelo e dataset. Resultado idêntico à baseline: **53,3% (16/30)**,
+  por parte 71,1%, por ponto 85,7%, MAE 0,655, bias +0,172 e 1 falha de parse.
+  A regra não alterou nenhuma resposta: a verificação de fallback aceitava
+  qualquer ocorrência numérica, mesmo com unidade incompatível.
+- **Correção:** o `a1check` agora valida cada valor escrito contra a unidade do
+  scheme; conversões compatíveis continuam aceites, mas `24 V` não satisfaz
+  `24 Ω`. Incluído teste para unidade incompatível e valor sem unidade.
+- **Run 1349:** replay dos mesmos outputs crus da 1347, com o `a1check`
+  corrigido; não houve novas chamadas ao modelo. **60,0% (18/30)** · por parte
+  73,3% · por ponto 86,7% · MAE 0,586 · bias +0,103 · 1 falha de parse.
+  Recuperou `elec-101-c06-v4` (A1 com unidade errada) e
+  `moti-101-c07-v4` (unidade `m/s` em vez de `m/s²`), sem perder acordos.
+- **Run 1350:** execução nova do Gemma, mesma configuração corrigida. Repetiu
+  **60,0% (18/30)** e todas as métricas da 1349; os mesmos dois casos passaram
+  a acordo, sem acordos perdidos. Manteve 1 falha de parse
+  (`moti-101-c02-v4`). Tempo total 330,9 s; `elec-101-c08-v4` levou 224,2 s,
+  uma latência atípica a investigar separadamente.
+- **Conclusão:** o ganho de **+6,7 pp** contra a baseline v4 repetiu-se numa run
+  com geração nova e no replay controlado. `a1check` com verificação de
+  unidades é a melhor configuração medida neste dataset até agora. Ver
+  [1347](../runs/1347.json), [1349](../runs/1349.json) e
+  [1350](../runs/1350.json).
+
+### Run 1356 — `marker-statements` + post no v4 online
+
+- **Config:** `litellm/gemma4-e4b` · `marker-statements` ·
+  `numeric,conflict,a1check,ecf,implied,sum` · temp 0 · split `open` · n=30.
+  Só o prompt mudou em relação à run 1350.
+- **Resultado:** acordo total **53,3% (16/30)** · por parte 70,0% · por ponto
+  87,3% · MAE 0,667 · bias -0,074 · 3 falhas de parse.
+- **Comparação com 1350 (`marker-check` + o mesmo post):** -6,7 pp de acordo
+  total, por parte -3,3 pp, por ponto +0,6 pp e duas falhas de parse adicionais.
+  `elec-101-c06-v4` e `moti-101-c07-v4` continuam recuperadas pelo `a1check`,
+  mas `radi-101-c08-v4` perdeu acordo. As falhas de parse são
+  `moti-101-c02-v4`, `moti-101-c03-v4` e `moti-101-c05-v4`
+  (ausente `MARK c:`).
+- **Conclusão:** `marker-statements` com post não supera `marker-check` neste
+  conjunto; manter `marker-check` como melhor setup medido. Ver
+  [1356](../runs/1356.json).
+
+### Runs 1368 e 1373 — comparação de prompts no v6 online
+
+- **Dataset:** v6, split `open`, 56 respostas. Ambos os runs usaram
+  `litellm/gemma4-e4b`, temp 0 e
+  `numeric,conflict,a1check,ecf,implied,sum`.
+- **Run 1368 (`marker-check`):** o prompt inclui instruções reforçadas para
+  agrupar todos os CHECKs antes do layout e copiar todas as linhas numeradas
+  e totais MARK, inclusive quando a nota é zero. **55,4% (31/56)** de acordo
+  total · por linha 74,4% · por ponto 86,5% · MAE 0,625 · bias +0,232 ·
+  0 falhas de parse.
+- **Run 1373 (`marker-statements`):** **62,5% (35/56)** · por linha 76,0% ·
+  por ponto 87,1% · MAE 0,500 · bias +0,071 · 0 falhas de parse.
+- **Comparação:** mesmos IDs de resposta; `marker-statements` obteve +4
+  respostas em acordo total (+7,1 pp) e melhorou também linha, ponto, MAE e
+  bias. A comparação é do setup efetivamente testado: o `marker-check` recebeu
+  as instruções adicionais de formato; `marker-statements` manteve seu template.
+- **Conclusão:** no primeiro teste v6, `marker-statements` + post supera o
+  `marker-check` reforçado. A run 1361 foi interrompida durante a troca do
+  dataset (23 respostas do v4, sem score) e não entra na comparação. Ver
+  [1368](../runs/1368.json) e [1373](../runs/1373.json).
+
+### Runs 1378 e 1383 — precisão B1 no v6
+
+- **Run 1378:** `marker-statements` com uma instrução adicional para respeitar
+  exclusões explícitas do scheme e não inferir qualificadores ausentes.
+  **64,3% (36/56)** de acordo total · por linha 75,2% · por ponto 86,8% ·
+  MAE 0,446 · bias +0,018 · 0 parse failures. Contra 1373, ganhou 1 resposta
+  em acordo total e corrigiu `dens-102-p02` e `spac-001-p02`, mas perdeu
+  `magn-001-p02`; a concordância por ponto caiu 0,3 pp. Sobre-notas B1
+  diminuíram de 19 para 16, mas continuam numerosas.
+- **Run 1383:** variante `marker-b1-evidence`, exigindo uma citação exata para
+  cada B1. **58,9% (33/56)** · por linha 76,0% · por ponto 89,4% · MAE 0,500 ·
+  bias +0,278 · 2 falhas de parse (`therm-001-p02`, `therm-101-p02`) ·
+  296,6 s. O maior acordo por ponto não se traduziu em mais totais corretos;
+  os outputs continuaram a sobre-marcar alguns pontos e a citação aumentou
+  custo e fragilidade de formato.
+- **Conclusão:** manter `marker-statements` com a instrução de exclusões como
+  melhor resultado total observado no v6, mas o ganho sobre a 1373 é de apenas
+  1/56 e precisa de repetição. Não ativar `marker-b1-evidence` como padrão:
+  melhorou acordo por ponto, mas piorou acordo total e teve parse failures.
+  Próxima oportunidade: reduzir sobre-notas B1 com critérios explícitos sem
+  obrigar linhas extras de evidência. Ver [1378](../runs/1378.json) e
+  [1383](../runs/1383.json).
+
 ---
 
 *Próximas runs entram no fim do "Registro run a run", com a comparação run vs. run e os casos que viraram.*

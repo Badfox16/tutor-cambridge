@@ -16,7 +16,26 @@ data: [DONE]
 class LiteLLMTest(unittest.TestCase):
     def test_routing(self):
         self.assertTrue(llm.is_remote("together_ai/zai-org/GLM-5.3-Flash"))
+        self.assertTrue(llm.is_remote("litellm/gemma4-e4b"))
         self.assertFalse(llm.is_remote("qwen3.5:9b"))
+
+    def test_litellm_alias_sends_exact_model_id(self):
+        import json
+        sent = []
+
+        def fake(req, timeout):
+            sent.append(json.loads(req.data))
+            return io.BytesIO(SSE)
+
+        with mock.patch.object(config, "LITELLM_KEY", "k"), \
+             mock.patch("urllib.request.urlopen", fake):
+            llm.chat("x", model="litellm/gemma4-e4b")
+
+        self.assertEqual(sent[0]["model"], "gemma4-e4b")
+
+    def test_empty_litellm_alias_is_rejected(self):
+        with self.assertRaisesRegex(llm.LLMError, "model ID missing"):
+            llm.chat("x", model="litellm/")
 
     def test_stream_parse(self):
         with mock.patch.object(config, "LITELLM_KEY", "k"), \

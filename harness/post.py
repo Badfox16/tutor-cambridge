@@ -266,11 +266,23 @@ def value_matches(answer_text: str, ref: str, ref_unit: str | None) -> tuple[boo
 
 
 def any_value_matches(answer_text: str, ref: str, ref_unit: str | None) -> bool:
-    """True if the final value (unit-aware) or any number written in the answer equals
-    the scheme value. Generous on purpose: a1check only removes A1 when this is False."""
-    if value_matches(answer_text, ref, ref_unit)[0]:
-        return True
-    return any(close(float(n), ref) for n in answer_numbers(answer_text))
+    """True if any written value matches the scheme value and its unit."""
+    ref_info = unit_info(ref_unit)
+    normalized_ref_unit = normalize_unit(ref_unit)
+    for match in _VALUE.finditer(answer_text or ""):
+        candidate = match.group(0)
+        value = final_value(candidate)
+        unit = value[2] if value else None
+        if unit and ref_unit:
+            student_info = unit_info(unit)
+            if student_info and ref_info:
+                if student_info[0] != ref_info[0]:
+                    continue
+            elif normalize_unit(unit) != normalized_ref_unit:
+                continue
+        if value_matches(candidate, ref, ref_unit)[0]:
+            return True
+    return False
 
 
 def answer_numbers(text: str) -> set[float]:
