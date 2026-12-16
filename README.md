@@ -16,6 +16,7 @@ harness/
   llm.py      chamada ao Ollama ou ao LiteLLM (`together_ai/...`) + métricas (load, prefill, tok/s, TTFT, cut-off)
   prompt.py   render do prompt + parser da resposta (mesmo layout do Lab)
   post.py     regras determinísticas da Cambridge depois do parse (numeric, implied, sum)
+  evaluate.py replay e avaliação local de saídas já guardadas, sem chamar o Lab ou o modelo
   run.py      CLI: faz a run, grava runs/<id>.json, imprime o resumo
 prompts/      variantes de prompt (marker-compact.txt, marker-full.txt)
 profiles.toml perfis de run (modelo, prompt, think, limit...)
@@ -58,6 +59,23 @@ bias, parse failures, tempo, e cada discordância com o raciocínio da referênc
 O JSON em `runs/` guarda tudo: perfil, template, prompt e resposta crua de cada
 resposta, métricas e o score completo do Lab. O painel do Lab
 (http://localhost:3000) também mostra as runs.
+
+### Replay offline de tooling
+
+Para comparar regras de pós-processamento em uma run já salva, sem chamar o
+modelo nem criar/submeter uma run no Marking Lab:
+
+```bash
+python -m harness.evaluate \
+  --run runs/1209.json \
+  --dataset data/online-v2.json \
+  --post numeric,a1check,subst,implied,sum
+```
+
+O relatório compara as notas originais salvas com as notas após as regras,
+usando o snapshot local indicado em `--dataset`. A versão do snapshot deve
+corresponder à versão da run. O snapshot público não contém classificação
+confiável de casos grey; por isso o replay offline não apresenta essa divisão.
 
 ## Modelo remoto (padrão)
 

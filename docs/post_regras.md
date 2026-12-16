@@ -109,6 +109,20 @@ As regras que descem nota corrigiram 5 cálculos sem criar nenhuma discordância
 
 Com o prompt `marker-statements` (explicações), a melhor config atual chega a **82%**.
 
+## Validação em snapshots novos
+
+As regras não devem ser ativadas globalmente apenas porque ajudaram no dataset
+v1. No replay offline da run 1209 (Gemma 4B, dataset v2), `numeric`,
+`a1check`, `implied` e `sum` não alteraram as notas. Já `subst` retirou um C1
+em duas respostas com erro carregado/transcrição (`dens-101-a05` e
+`dens-102-a04`), reduzindo o acordo por ponto de 88,8% para 88,3%. Com todas
+as regras, o acordo total caiu de 65,0% para 61,7%.
+
+Por isso, mantenha `post` desligado para essa baseline até existir uma regra de
+substituição que preserve os créditos válidos por erro carregado. Use
+`python -m harness.evaluate` para medir regras em snapshots salvos, sem gravar
+runs no Marking Lab.
+
 ## O que as regras não resolvem
 
 Perguntas de explicação (B1): palavra-chave solta, hesitação entre duas ideias,

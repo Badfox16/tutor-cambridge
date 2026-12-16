@@ -480,6 +480,45 @@ Ordem: numeric → a1check → subst → implied → sum.
   Os +17 pp do post só contam na fase 2. Ganhos agora têm de vir do prompt (ex.: pôr as convenções
   numeric/implied/sum em texto no prompt).
 
+## Novo objetivo: modelos pequenos + tooling (2026-12-16)
+
+O objetivo mudou: maximizar o desempenho do tutor com um modelo pequeno (Gemma 4B)
+e permitir tooling em código. O Marking Lab local é apenas uma cópia de referência;
+o código e os dados do servidor ficam fora do escopo de alteração. Neste primeiro
+passo, os testes usam apenas runs e snapshots já salvos. Toda a implementação fica
+em `tutor-cambridge`.
+
+### Baseline Gemma — run 1209 (dataset v2)
+
+- **Config:** `gemma4:e4b` · `marker-check` · sem post · temp 0 · think off · n=60.
+- **Lab:** acordo total 65,0% · por linha 80,7% · por ponto 88,8% · MAE 0,559 · bias +0,356 · 1 parse failure.
+- **Divisão do score original:** claros 74,5% (n=47); grey 30,8% (n=13). A maior oportunidade continua sendo julgamento de respostas explicativas/ambíguas.
+- Esta run usa dataset v2 e questões diferentes das runs v1; não comparar os 65% diretamente com os 75% da run 44 como se fosse uma regressão do modelo.
+- O snapshot público `data/online-v2.json` não preserva os rótulos grey: o replay offline não pode reproduzir com segurança essa divisão.
+
+### Replay offline das regras existentes
+
+Criado `harness.evaluate`, que compara `model_parsed` da run salva com o
+pós-processamento aplicado localmente contra `data/online-v2.json`. Não chama
+Ollama nem o Marking Lab; a baseline reproduz as métricas overall da run 1209.
+
+| Regras | Acordo total | Por ponto | Alterações |
+|---|---:|---:|---|
+| nenhuma (baseline) | 65,0% | 88,8% | — |
+| `numeric` | 65,0% | 88,8% | nenhuma |
+| `a1check` | 65,0% | 88,8% | nenhuma |
+| `implied` | 65,0% | 88,8% | nenhuma |
+| `sum` | 65,0% | 88,8% | nenhuma |
+| `subst` | 65,0% | 88,3% | remove C1 de `dens-101-a05` e `dens-102-a04` |
+| todas | 61,7% | 88,3% | os dois C1 removidos tornam os totais errados |
+
+Os dois casos de regressão são créditos de método aceites pela referência após
+erro aritmético/transcrição. A regra `subst`, que exige os números exatos do
+scheme, é demasiado estrita para erro carregado neste dataset. Decisão: não
+ativar `subst` na baseline Gemma v2; investigar uma regra mais segura com casos
+e testes offline antes de mudar qualquer perfil. Não inferir que regras neutras
+nesta amostra são inúteis em geral.
+
 ---
 
 *Próximas runs entram no fim do "Registro run a run", com a comparação run vs. run e os casos que viraram.*
