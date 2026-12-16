@@ -509,15 +509,17 @@ Ollama nem o Marking Lab; a baseline reproduz as métricas overall da run 1209.
 | `a1check` | 65,0% | 88,8% | nenhuma |
 | `implied` | 65,0% | 88,8% | nenhuma |
 | `sum` | 65,0% | 88,8% | nenhuma |
-| `subst` | 65,0% | 88,3% | remove C1 de `dens-101-a05` e `dens-102-a04` |
-| todas | 61,7% | 88,3% | os dois C1 removidos tornam os totais errados |
+| `subst` | 65,0% | 88,6% | preserva o C1 carregado de `dens-101-a05`; remove o de `dens-102-a04` |
+| todas | 63,3% | 88,6% | o C1 de transcrição removido torna o total de `dens-102-a04` errado |
 
-Os dois casos de regressão são créditos de método aceites pela referência após
-erro aritmético/transcrição. A regra `subst`, que exige os números exatos do
-scheme, é demasiado estrita para erro carregado neste dataset. Decisão: não
-ativar `subst` na baseline Gemma v2; investigar uma regra mais segura com casos
-e testes offline antes de mudar qualquer perfil. Não inferir que regras neutras
-nesta amostra são inúteis em geral.
+Uma proteção conservadora para erro carregado agora mantém o C1 em
+`dens-101-a05`: o aluno calcula 1,3 e reutiliza esse resultado em 15,4 ÷ 1,3.
+O caso `dens-102-a04` depende de reconhecer um lapso de transcrição (0,045 →
+0,45), que o código não infere. Não generalizar essa inferência: em v1,
+`dens-003-a08` usa 12 ÷ 8,8 e a referência não concede o C1. Decisão: manter
+`post` desligado para Gemma v2; continuar a testar tooling em replay antes de
+habilitar regras. As regras neutras nesta amostra não são necessariamente
+inúteis noutros casos.
 
 ---
 

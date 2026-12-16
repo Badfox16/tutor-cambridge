@@ -69,6 +69,11 @@ na resposta → C1 = 0.
 (`12 ÷ 8.8`, `0.984 ÷ 41`, `148 ÷ 3.8`). Se o A1 está certo, a regra não age,
 porque aí vale o `implied`.
 
+Se o aluno explicita um valor calculado anteriormente e o reutiliza na
+substituição com a operação correta e outro operando do scheme, `subst`
+preserva o C1 como erro carregado. A regra não tenta inferir que um dado
+copiado com erro decimal foi apenas um lapso de transcrição.
+
 ### `implied` (sobe nota)
 
 **Regra:** A1 dado → todos os C1 daquela parte são dados.
@@ -113,15 +118,17 @@ Com o prompt `marker-statements` (explicações), a melhor config atual chega a 
 
 As regras não devem ser ativadas globalmente apenas porque ajudaram no dataset
 v1. No replay offline da run 1209 (Gemma 4B, dataset v2), `numeric`,
-`a1check`, `implied` e `sum` não alteraram as notas. Já `subst` retirou um C1
-em duas respostas com erro carregado/transcrição (`dens-101-a05` e
-`dens-102-a04`), reduzindo o acordo por ponto de 88,8% para 88,3%. Com todas
-as regras, o acordo total caiu de 65,0% para 61,7%.
+`a1check`, `implied` e `sum` não alteraram as notas. A proteção de erro
+carregado preserva o C1 de `dens-101-a05`: o aluno calcula 1,3 e reutiliza esse
+valor em 15,4 ÷ 1,3, em vez de 15,4 ÷ 1,1. Ainda assim, `subst` remove o C1 de
+`dens-102-a04`, em que 0,045 foi copiado como 0,45 e a referência aceita a
+marca de método. Com todas as regras, o acordo total cai de 65,0% para 63,3% e
+o acordo por ponto de 88,8% para 88,6%.
 
-Por isso, mantenha `post` desligado para essa baseline até existir uma regra de
-substituição que preserve os créditos válidos por erro carregado. Use
-`python -m harness.evaluate` para medir regras em snapshots salvos, sem gravar
-runs no Marking Lab.
+Mantenha `post` desligado para essa baseline. Não generalize a inferência de
+erro de transcrição: no dataset v1, `dens-003-a08` usa 12 ÷ 8,8 e a referência
+não concede esse C1. Use `python -m harness.evaluate` para medir regras em
+snapshots salvos, sem gravar runs no Marking Lab.
 
 ## O que as regras não resolvem
 

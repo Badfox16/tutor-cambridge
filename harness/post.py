@@ -33,6 +33,11 @@ _VALUE = re.compile(
     r"(?:\s*[×xX*]\s*10\s*(?:\^\s*\(?\s*(-?\d+)\)?|([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?"  # × 10⁻⁶ | x 10^-6
     r"(?![\d])"
     r"[ \t]*((?:[A-Za-zμµΩ°%]|/(?=[A-Za-zμµΩ]))[^\s=,;()]*(?:[ \t]+[A-Za-zμµΩ][^\s=,;()]*)*)?")  # unit: words, not "/16.6"
+_ARITHMETIC_NUMBER = r"(?:\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+_ARITHMETIC_EXPR = re.compile(
+    rf"(?<![A-Za-z\d.])(?P<left>{_ARITHMETIC_NUMBER})\s*"
+    r"(?P<operator>÷|/|×|[xX*]|[+\-−])\s*"
+    rf"(?P<right>{_ARITHMETIC_NUMBER})(?!\d)")
 
 # Units by quantity, as a factor to the SI unit. Temperature (offsets) left out on purpose.
 UNITS = {
@@ -198,6 +203,61 @@ def substitution_numbers(text: str) -> list[float] | None:
     return nums if len(nums) >= 2 else None
 
 
+def _arithmetic_expressions(text: str) -> list[tuple[str, tuple[float, float]]]:
+    """Extract simple numeric binary expressions and normalize their operators."""
+    operators = {"÷": "/", "/": "/", "×": "*", "x": "*", "X": "*", "*": "*",
+                 "+": "+", "-": "-", "−": "-"}
+    return [
+        (operators[m.group("operator")],
+         (float(readings(m.group("left"))[0]), float(readings(m.group("right"))[0])))
+        for m in _ARITHMETIC_EXPR.finditer(text)
+    ]
+
+
+def _computed_values(text: str) -> set[float]:
+    """Numbers explicitly assigned as equation results, not operands in an expression."""
+    values = set()
+    for equals in re.finditer(r"=", text):
+        rhs = text[equals.end():].splitlines()[0].strip()
+        match = _VALUE.match(rhs)
+        if not match:
+            continue
+        unit = (match.group(4) or "").strip()
+        if unit and not unit_info(unit):
+            continue
+        tail = rhs[match.end():].lstrip()
+        if tail and tail[0] in "÷/×xX*+-−":
+            continue
+        power = match.group(2) or match.group(3)
+        exponent = int(power.translate(_SUP)) if power else 0
+        values.add(float(readings(match.group(1))[0]) * 10 ** exponent)
+    return values
+
+
+def _same_number(left: float, right: float) -> bool:
+    return abs(left - right) <= 1e-9 * max(abs(left), abs(right), 1)
+
+
+def _uses_carried_forward_value(scheme_text: str, student_text: str,
+                                all_student_text: str) -> bool:
+    """Keep a substitution C1 when it uses a previously calculated wrong value."""
+    expected = _arithmetic_expressions(
+        re.sub(r"^\s*\([^)]*=\s*\)\s*", "", scheme_text))
+    if len(expected) != 1:
+        return False
+    expected_operator, expected_values = expected[0]
+    computed = _computed_values(all_student_text)
+    for operator, student_values in _arithmetic_expressions(student_text):
+        if operator != expected_operator:
+            continue
+        exact = [_same_number(got, want) for got, want in zip(student_values, expected_values)]
+        carried = [not is_exact and any(_same_number(got, value) for value in computed)
+                   for got, is_exact in zip(student_values, exact)]
+        if any(exact) and any(carried) and all(a or b for a, b in zip(exact, carried)):
+            return True
+    return False
+
+
 def close(value: float, ref: str) -> bool:
     """value rounds to ref at ref's significant figures (float-safe)."""
     r = float(ref)
@@ -240,11 +300,14 @@ def apply(parsed: dict, question: dict, answer: dict, rules: list[str]) -> tuple
 
         if "subst" in rules and not any(c == "A1" and marks[i] for i, c in enumerate(codes)):
             have = answer_numbers(text)
+            all_text = "\n".join(answer.values())
             for i, code in enumerate(codes):
                 nums = substitution_numbers(points[i]["text"]) if code == "C1" else None
                 if marks[i] and nums:
                     missing = [n for n in nums if not any(abs(n - h) <= 1e-9 * max(abs(n), 1) for h in have)]
                     if missing:
+                        if _uses_carried_forward_value(points[i]["text"], text, all_text):
+                            continue
                         marks[i] = 0
                         changes.append(f"{label}.{i + 1} C1 1->0 (missing {', '.join(f'{m:g}' for m in missing)})")
 

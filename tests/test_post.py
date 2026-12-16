@@ -141,6 +141,30 @@ class TestDownRules(unittest.TestCase):
         self.assertEqual(self.mark([1, 1, 1], "density = mass ÷ volume\n= 12 ÷ 8.8\n= 1.4 g/cm³"),
                          [1, 0, 0])
 
+    def test_substitution_keeps_mark_for_carried_forward_value(self):
+        question = {"lines": [{
+            "label": "a",
+            "marks": 4,
+            "marked": True,
+            "answerLineUnit": "g/cm³",
+            "points": [
+                {"code": "C1", "marks": 1, "text": "(volume =) 33.1 − 32.0 OR 1.1"},
+                {"code": "C1", "marks": 1, "text": "(density =) mass ÷ volume"},
+                {"code": "C1", "marks": 1, "text": "(density =) 15.4 ÷ 1.1"},
+                {"code": "A1", "marks": 1, "text": "14 (g/cm³)"},
+            ],
+        }]}
+        answer = {
+            "a": "V = 33.1 − 32.0 = 1.3 cm³\n"
+                 "density = mass ÷ volume = 15.4 ÷ 1.3 = 11.8 g/cm³"
+        }
+        parsed = {"a": {"marks": [1, 1, 1, 0], "total": 3}}
+
+        out, changes = post.apply(parsed, question, answer, self.RULES)
+
+        self.assertEqual(out["a"], {"marks": [1, 1, 1, 0], "total": 3})
+        self.assertFalse(any("a.3 C1 1->0" in change for change in changes))
+
     def test_correct_answers_untouched(self):
         self.assertEqual(self.mark([1, 1, 1], "= 12 ÷ 0.88 = 13.6 g/cm³"), [1, 1, 1])
         self.assertEqual(self.mark([1, 1, 1], "= 13 600 kg/m³"), [1, 1, 1])
