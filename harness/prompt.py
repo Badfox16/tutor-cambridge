@@ -41,6 +41,16 @@ def layout(lines: list[dict], with_scheme: bool = True) -> str:
     return "\n".join(rows)
 
 
+def b1_evidence_layout(lines: list[dict]) -> str:
+    """Evidence rows for each B1 point, used by experimental prompt variants."""
+    return "\n".join(
+        f"EVIDENCE {point_key(line['label'], i)}: <quote or NONE>"
+        for line in lines
+        for i, point in enumerate(line.get("points", []))
+        if point.get("code", "").upper() == "B1"
+    )
+
+
 def body(lines: list[dict], answer: dict, with_scheme: bool = True) -> str:
     blocks = []
     for line in lines:
@@ -68,6 +78,7 @@ def render(template: str, question: dict, answer: dict, with_scheme: bool = True
     lines = answered_lines(question, answer)
     return (template
             .replace("{{layout}}", layout(lines, with_scheme))
+            .replace("{{b1_evidence_layout}}", b1_evidence_layout(lines))
             .replace("{{question}}", f"QUESTION:\n{question['stem']}" if question.get("stem") else "")
             .replace("{{body}}", body(lines, answer, with_scheme)))
 

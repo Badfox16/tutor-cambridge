@@ -49,6 +49,7 @@ python -m harness.run --profile qwen --notes "qwen vs gemma, mesmo prompt"
 python -m harness.run --prompt marker-full --notes "prompt full vs compact"
 python -m harness.run list                              # tabela comparando as runs
 python -m harness.run --post numeric,implied,sum        # regras em código: SÓ na fase 2 (fase 1 = só prompt)
+python -m harness.run --profile gemma --b1-consensus --answer-ids dens-102-a10,therm-101-a08
 python -m harness.run replay 9 --post implied           # re-marca a run 9 sem chamar o modelo
 python -m unittest discover -s tests -t .               # testes (sem Lab/Ollama)
 ```
@@ -59,6 +60,14 @@ bias, parse failures, tempo, e cada discordância com o raciocínio da referênc
 O JSON em `runs/` guarda tudo: perfil, template, prompt e resposta crua de cada
 resposta, métricas e o score completo do Lab. O painel do Lab
 (http://localhost:3000) também mostra as runs.
+
+`--b1-consensus` é experimental e desligado por padrão. Com `marker-check`, gera
+uma segunda previsão `marker-statements` e conserva um ponto B1 apenas se ambas
+as previsões o concederem; os demais pontos vêm da primeira previsão. Se a
+segunda saída falhar no parse, mantém a primeira previsão e regista a falha.
+Esta opção requer o scheme e duplica aproximadamente as chamadas ao modelo.
+`--answer-ids` permite selecionar IDs exatos para comparações pareadas e ignora
+`--limit`; ambos os parâmetros ficam registados na run.
 
 ### Replay offline de tooling
 

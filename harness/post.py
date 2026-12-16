@@ -5,13 +5,16 @@ prompt (experiment log [10]), so the conventions that need no judgment live here
 The model only decides point by point; these rules fix the bookkeeping.
 
 Rules (profile key `post`, comma-separated, applied in this order):
-  numeric  A1 = 0 but the student's final value rounds to the A1 value -> A1 = 1.
+  numeric  A1 = 0 but the student's final value rounds to an accepted A1 value -> A1 = 1.
            A correct answer in another correct unit counts (13 600 kg/m³ = 13.6 g/cm³);
            the same number in a different unit of the same quantity does not (14 kg/m³).
+  conflict remove an A1 when explicit `or` branches give different final values
   a1check  A1 = 1 but no value in the answer equals the A1 value -> A1 = 0
            (the model accepts power-of-ten slips: 0.14 or 1.4 for 14)
   subst    a substitution C1 (scheme text is only numbers, e.g. "12 ÷ 0.88") is
            awarded, A1 is not, and one of those numbers is not in the answer -> C1 = 0
+  ecf      award an explicit ECF mark when the student's shown calculation correctly
+           uses a value calculated in an earlier part
   implied  A1 awarded -> every C1 of that part awarded (C marks are implied)
   sum      part total = min(sum of points, part marks), ignoring the model's MARK line
 """
@@ -20,7 +23,7 @@ from __future__ import annotations
 
 import re
 
-RULES = ("numeric", "a1check", "subst", "implied", "sum")
+RULES = ("numeric", "conflict", "a1check", "subst", "ecf", "implied", "sum")
 
 # A number not glued to a letter (so the 3 in "cm3" / "m3" is not a value).
 _NUM = re.compile(r"(?<![A-Za-z\d.])(\d+(?:\.\d+)?)(?![\d])")
@@ -102,11 +105,63 @@ def scheme_value(text: str) -> str | None:
     return nums[0] if len(nums) == 1 else None
 
 
+def scheme_values(text: str) -> list[str] | None:
+    """Values in a simple A1 answer or same-unit numeric alternatives joined by OR."""
+    text = re.sub(r"(\d)\(\d+\)", r"\1", text)
+    text = re.sub(r"\(\s*A\d+\s*\)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*\(ecf from \([^)]*\)\)", "", text, flags=re.IGNORECASE)
+    alternatives = re.split(r"\bOR\b", text, flags=re.IGNORECASE)
+    values = []
+    for alternative in alternatives:
+        numbers = _NUM.findall(alternative)
+        if len(numbers) != 1:
+            return None
+        values.append(numbers[0])
+    if len({scheme_unit(alternative) for alternative in alternatives}) > 1:
+        return None
+    return values
+
+
 def scheme_unit(text: str) -> str | None:
     """'14 (g/cm³)' -> 'g/cm³'; the unit in the last bracket after the value."""
     text = re.sub(r"(\d)\(\d+\)", r"\1", text)     # 2.4(0) -> 2.4
+    text = re.sub(r"\(\s*A\d+\s*\)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*\(ecf from \([^)]*\)\)", "", text, flags=re.IGNORECASE)
     m = re.search(r"\d[^()]*\(([^()]+)\)\s*$", text)
     return m.group(1).strip() if m and unit_info(m.group(1)) else None
+
+
+def merge_b1_consensus(primary: dict | None, secondary: dict | None,
+                       question: dict) -> tuple[dict | None, list[str]]:
+    """Keep primary marks except B1 points awarded by both parsed predictions."""
+    if primary is None:
+        return None, []
+    merged = {label: {**part, "marks": list(part["marks"])}
+              for label, part in primary.items()}
+    if secondary is None:
+        return merged, []
+
+    question_lines = {line["label"]: line for line in question["lines"]}
+    changes = []
+    for label, part in merged.items():
+        line = question_lines[label]
+        other = secondary.get(label)
+        if other is None:
+            continue
+        changed = False
+        for index, point in enumerate(line.get("points", [])):
+            if (point.get("code", "").upper() != "B1"
+                    or index >= len(part["marks"]) or index >= len(other["marks"])):
+                continue
+            old = part["marks"][index]
+            new = min(old, other["marks"][index])
+            if new != old:
+                part["marks"][index] = new
+                changes.append(f"{label}.{index + 1} B1 {old}->{new} (consensus)")
+                changed = True
+        if changed:
+            part["total"] = min(sum(part["marks"]), line["marks"])
+    return merged, changes
 
 
 def sig_figs(value: str) -> int:
@@ -162,6 +217,35 @@ def final_value(answer_text: str) -> tuple[str, int, str | None] | None:
     return mantissa, exp, unit
 
 
+def _different_explicit_alternatives(answer_text: str, ref_unit: str | None) -> bool:
+    """Whether every explicit `or` branch ends in a different, comparable value."""
+    alternatives = re.split(r"\bor\b", answer_text or "", flags=re.IGNORECASE)
+    if len(alternatives) < 2:
+        return False
+    values = [final_value(alternative) for alternative in alternatives]
+    if any(value is None for value in values):
+        return False
+
+    comparison_unit = ref_unit or values[0][2]
+    converted = []
+    for mantissa, exponent, unit in values:
+        value = float(mantissa) * 10 ** exponent
+        if unit is None and ref_unit:
+            unit = ref_unit
+        info, reference = unit_info(unit), unit_info(comparison_unit)
+        if info and reference:
+            if info[0] != reference[0]:
+                return False
+            value *= info[1] / reference[1]
+        elif normalize_unit(unit) != normalize_unit(comparison_unit):
+            return False
+        elif unit or comparison_unit:
+            if not unit or not comparison_unit:
+                return False
+        converted.append(value)
+    return any(not _same_number(converted[0], value) for value in converted[1:])
+
+
 def value_matches(answer_text: str, ref: str, ref_unit: str | None) -> tuple[bool, str]:
     """Does the student's final value equal the scheme value? -> (ok, description).
     Units are compared only when both are known: then the student's value is converted
@@ -203,13 +287,14 @@ def substitution_numbers(text: str) -> list[float] | None:
     return nums if len(nums) >= 2 else None
 
 
-def _arithmetic_expressions(text: str) -> list[tuple[str, tuple[float, float]]]:
+def _arithmetic_expressions(text: str) -> list[tuple[str, tuple[float, float], int]]:
     """Extract simple numeric binary expressions and normalize their operators."""
     operators = {"÷": "/", "/": "/", "×": "*", "x": "*", "X": "*", "*": "*",
                  "+": "+", "-": "-", "−": "-"}
     return [
         (operators[m.group("operator")],
-         (float(readings(m.group("left"))[0]), float(readings(m.group("right"))[0])))
+         (float(readings(m.group("left"))[0]), float(readings(m.group("right"))[0])),
+         m.start())
         for m in _ARITHMETIC_EXPR.finditer(text)
     ]
 
@@ -238,24 +323,82 @@ def _same_number(left: float, right: float) -> bool:
     return abs(left - right) <= 1e-9 * max(abs(left), abs(right), 1)
 
 
-def _uses_carried_forward_value(scheme_text: str, student_text: str,
-                                all_student_text: str) -> bool:
-    """Keep a substitution C1 when it uses a previously calculated wrong value."""
+def _calculate(operator: str, values: tuple[float, float]) -> float | None:
+    left, right = values
+    if operator == "/":
+        return left / right if right else None
+    if operator == "*":
+        return left * right
+    if operator == "+":
+        return left + right
+    if operator == "-":
+        return left - right
+    return None
+
+
+def _carried_forward_result(scheme_text: str, student_text: str,
+                            prior_student_text: str) -> float | None:
+    """Evaluate an expression that uses a prior calculated value for an ECF point."""
     expected = _arithmetic_expressions(
         re.sub(r"^\s*\([^)]*=\s*\)\s*", "", scheme_text))
     if len(expected) != 1:
-        return False
-    expected_operator, expected_values = expected[0]
-    computed = _computed_values(all_student_text)
-    for operator, student_values in _arithmetic_expressions(student_text):
+        return None
+    expected_operator, expected_values, _ = expected[0]
+    for operator, student_values, start in _arithmetic_expressions(student_text):
         if operator != expected_operator:
             continue
+        earlier_work = f"{prior_student_text}\n{student_text[:start]}"
+        computed = _computed_values(earlier_work)
         exact = [_same_number(got, want) for got, want in zip(student_values, expected_values)]
         carried = [not is_exact and any(_same_number(got, value) for value in computed)
                    for got, is_exact in zip(student_values, exact)]
         if any(exact) and any(carried) and all(a or b for a, b in zip(exact, carried)):
-            return True
-    return False
+            return _calculate(operator, student_values)
+    return None
+
+
+def _uses_carried_forward_value(scheme_text: str, student_text: str,
+                                prior_student_text: str) -> bool:
+    """Keep a substitution C1 when it uses a previously calculated wrong value."""
+    return _carried_forward_result(scheme_text, student_text, prior_student_text) is not None
+
+
+def _value_matches_calculation(answer_text: str, calculated: float, precision: str,
+                               ref_unit: str | None) -> bool:
+    value = final_value(answer_text)
+    if not value:
+        return False
+    mantissa, exponent, unit = value
+    student_value = float(mantissa) * 10 ** exponent
+    student_info, ref_info = unit_info(unit), unit_info(ref_unit)
+    if student_info and ref_info:
+        if student_info[0] != ref_info[0]:
+            return False
+        student_value *= student_info[1] / ref_info[1]
+    precision_figures = sig_figs(precision)
+    return _same_number(round_sf(student_value, precision_figures),
+                        round_sf(calculated, precision_figures))
+
+
+def _is_ecf(text: str) -> bool:
+    return re.search(r"\becf\b", text, re.IGNORECASE) is not None
+
+
+def _ecf_prior_text(scheme_text: str, answers: dict, prior_text: str) -> str:
+    marker = re.search(r"\becf\s+from\s+\(", scheme_text, re.IGNORECASE)
+    if not marker:
+        return prior_text
+    start = marker.end() - 1
+    depth = 0
+    for end in range(start, len(scheme_text)):
+        if scheme_text[end] == "(":
+            depth += 1
+        elif scheme_text[end] == ")":
+            depth -= 1
+            if depth == 0:
+                source = scheme_text[start + 1:end].strip()
+                return answers.get(source, "")
+    return ""
 
 
 def close(value: float, ref: str) -> bool:
@@ -272,6 +415,12 @@ def apply(parsed: dict, question: dict, answer: dict, rules: list[str]) -> tuple
         return parsed, []
     out, changes = {}, []
     points_by_label = {l["label"]: l for l in question["lines"]}
+    prior_answers = {}
+    preceding_labels = []
+    for question_line in question["lines"]:
+        label = question_line["label"]
+        prior_answers[label] = "\n".join(answer.get(previous, "") for previous in preceding_labels)
+        preceding_labels.append(label)
     for label, part in parsed.items():
         line = points_by_label[label]
         points, marks = line["points"], list(part["marks"])
@@ -279,37 +428,75 @@ def apply(parsed: dict, question: dict, answer: dict, rules: list[str]) -> tuple
 
         if "numeric" in rules:
             for i, code in enumerate(codes):
-                ref = scheme_value(points[i]["text"]) if code == "A1" else None
-                if marks[i] or not ref:
+                refs = scheme_values(points[i]["text"]) if code == "A1" else None
+                if marks[i] or not refs:
                     continue
                 ref_unit = scheme_unit(points[i]["text"]) or line.get("answerLineUnit")
-                ok, shown = value_matches(answer.get(label, ""), ref, ref_unit)
-                if ok:
-                    marks[i] = points[i]["marks"]
-                    changes.append(f"{label}.{i + 1} A1 0->1 ({shown} ~ {ref})")
+                for ref in refs:
+                    ok, shown = value_matches(answer.get(label, ""), ref, ref_unit)
+                    if ok:
+                        marks[i] = points[i]["marks"]
+                        changes.append(f"{label}.{i + 1} A1 0->1 ({shown} ~ {ref})")
+                        break
 
         text = answer.get(label, "")
+        if "conflict" in rules:
+            for i, code in enumerate(codes):
+                if (code == "A1" and marks[i]
+                        and _different_explicit_alternatives(
+                            text, scheme_unit(points[i]["text"]) or line.get("answerLineUnit"))):
+                    marks[i] = 0
+                    changes.append(f"{label}.{i + 1} A1 1->0 (conflicting final alternatives)")
+
         if "a1check" in rules:
             for i, code in enumerate(codes):
-                ref = scheme_value(points[i]["text"]) if code == "A1" else None
-                if marks[i] and ref:
+                refs = scheme_values(points[i]["text"]) if code == "A1" else None
+                if marks[i] and refs:
                     ref_unit = scheme_unit(points[i]["text"]) or line.get("answerLineUnit")
-                    if not any_value_matches(text, ref, ref_unit):
+                    if not any(any_value_matches(text, ref, ref_unit) for ref in refs):
                         marks[i] = 0
-                        changes.append(f"{label}.{i + 1} A1 1->0 (no value = {ref})")
+                        changes.append(
+                            f"{label}.{i + 1} A1 1->0 (no value = {' or '.join(refs)})")
 
         if "subst" in rules and not any(c == "A1" and marks[i] for i, c in enumerate(codes)):
             have = answer_numbers(text)
-            all_text = "\n".join(answer.values())
             for i, code in enumerate(codes):
                 nums = substitution_numbers(points[i]["text"]) if code == "C1" else None
                 if marks[i] and nums:
                     missing = [n for n in nums if not any(abs(n - h) <= 1e-9 * max(abs(n), 1) for h in have)]
                     if missing:
-                        if _uses_carried_forward_value(points[i]["text"], text, all_text):
+                        if _uses_carried_forward_value(points[i]["text"], text, prior_answers[label]):
                             continue
                         marks[i] = 0
                         changes.append(f"{label}.{i + 1} C1 1->0 (missing {', '.join(f'{m:g}' for m in missing)})")
+
+        if "ecf" in rules:
+            for i, code in enumerate(codes):
+                if (code == "C1" and not marks[i] and _is_ecf(points[i]["text"])
+                        and _carried_forward_result(
+                            points[i]["text"], text,
+                            _ecf_prior_text(points[i]["text"], answer, prior_answers[label]))
+                        is not None):
+                    marks[i] = points[i]["marks"]
+                    changes.append(f"{label}.{i + 1} C1 0->1 (carried-forward calculation)")
+            for i, code in enumerate(codes):
+                point_text = points[i]["text"]
+                if code != "A1" or marks[i] or not _is_ecf(point_text):
+                    continue
+                refs = scheme_values(point_text)
+                if not refs:
+                    continue
+                ref_unit = scheme_unit(point_text) or line.get("answerLineUnit")
+                for c1_index, c1_code in enumerate(codes):
+                    c1_text = points[c1_index]["text"]
+                    if c1_code != "C1" or not marks[c1_index] or not _is_ecf(c1_text):
+                        continue
+                    result = _carried_forward_result(
+                        c1_text, text, _ecf_prior_text(c1_text, answer, prior_answers[label]))
+                    if result is not None and _value_matches_calculation(text, result, refs[0], ref_unit):
+                        marks[i] = points[i]["marks"]
+                        changes.append(f"{label}.{i + 1} A1 0->1 (carried-forward calculation)")
+                        break
 
         if "implied" in rules and any(c == "A1" and marks[i] for i, c in enumerate(codes)):
             for i, code in enumerate(codes):

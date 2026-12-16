@@ -21,9 +21,10 @@ do scheme), nunca específicas de uma questão do dataset.
 
 Chave `post` no perfil (`profiles.toml`) ou `--post` na CLI, separada por vírgulas:
 
-    python -m harness.run --post numeric,a1check,subst,implied,sum
+    python -m harness.run --post numeric,conflict,a1check,subst,ecf,implied,sum
 
-As regras sempre rodam nesta ordem: `numeric → a1check → subst → implied → sum`.
+As regras sempre rodam nesta ordem:
+`numeric → conflict → a1check → subst → ecf → implied → sum`.
 
 O comando `replay` re-marca as saídas salvas de uma run **sem chamar o modelo**.
 Assim dá para medir o efeito exato de cada regra:
@@ -44,10 +45,33 @@ significativos do scheme, é igual ao valor do A1 → A1 = 1.
 - O mesmo número com unidade errada (`14 kg/m³` quando o scheme pede 14 g/cm³)
   **não** ganha A1.
 - Sem unidade escrita, compara o número como está.
+- Aceita alternativas numéricas simples separadas por `OR` quando todas usam a
+  mesma unidade (ex.: `2880 J OR 2900 J`). Textos de alternativas misturadas
+  com instruções como “Accept ...” ficam sem interpretação automática.
 
 **Por quê:** o modelo tirava o A1 de respostas certas com mais algarismos
 (13,6 para 14) ou em outra unidade correta (dens-003-a01, dens-003-a06).
 Na Cambridge, uma resposta mais precisa ou em unidade equivalente vale a marca.
+
+### `conflict` (remove A1 contraditório)
+
+**Regra:** se uma parte que tem A1 apresenta alternativas numéricas explícitas
+ligadas por `or` e cada alternativa termina num valor final diferente e
+comparável, o A1 é removido. Valores em unidades compatíveis são convertidos
+antes da comparação; unidades omitidas usam a unidade indicada pelo scheme.
+Alternativas incompletas ou com unidades não comparáveis não são alteradas.
+
+**Por quê:** em `work-101-a10`, o aluno dá `2880 J or 7200 J`; o Gemma manteve
+A1 e pontos C1 apesar da nota do examinador dizer que respostas contraditórias
+não devem ser escolhidas. A regra atua só no A1 numérico, não tenta decidir se
+os passos C1 também devem ser removidos.
+
+No replay offline de 60 respostas `open` (run 1209), acrescentar `conflict` ao
+perfil atual manteve o acordo total em 66,7% e o acordo por parte em 83,3%,
+mas subiu o acordo por ponto de 90,6% para 90,9%. Corrigiu o A1 em
+`work-101-a10`; o total da resposta continuou incorreto, embora o erro tenha
+diminuído de 3 para 2 marcas. A amostra só contém um caso explícito; validar
+em snapshots posteriores antes de generalizar o ganho.
 
 ### `a1check` (desce nota)
 
@@ -73,6 +97,19 @@ Se o aluno explicita um valor calculado anteriormente e o reutiliza na
 substituição com a operação correta e outro operando do scheme, `subst`
 preserva o C1 como erro carregado. A regra não tenta inferir que um dado
 copiado com erro decimal foi apenas um lapso de transcrição.
+
+### `ecf` (sobe nota)
+
+**Regra:** só atua quando o scheme identifica explicitamente `ECF`. Para um
+C1, a resposta precisa mostrar a operação esperada, o operando correto e um
+valor calculado na parte de origem indicada pelo scheme. Para um A1 ECF, também
+exige um C1 ECF correspondente e que o resultado calculado, arredondado aos
+algarismos do A1, coincida com a resposta final e a unidade.
+
+**Por quê:** em `work-101-a05`, 2900 J é uma resposta aceita para (a), e
+`2900 ÷ 30 = 97 W` recebe ECF em (b), embora a resposta padrão seja 2880 J e
+96 W. O controle `dens-003-a08` continua sem resgate: ali 8.8 é dado lido
+incorretamente, não um resultado calculado antes, e o scheme não marca ECF.
 
 ### `implied` (sobe nota)
 
@@ -116,19 +153,30 @@ Com o prompt `marker-statements` (explicações), a melhor config atual chega a 
 
 ## Validação em snapshots novos
 
-As regras não devem ser ativadas globalmente apenas porque ajudaram no dataset
-v1. No replay offline da run 1209 (Gemma 4B, dataset v2), `numeric`,
-`a1check`, `implied` e `sum` não alteraram as notas. A proteção de erro
-carregado preserva o C1 de `dens-101-a05`: o aluno calcula 1,3 e reutiliza esse
-valor em 15,4 ÷ 1,3, em vez de 15,4 ÷ 1,1. Ainda assim, `subst` remove o C1 de
-`dens-102-a04`, em que 0,045 foi copiado como 0,45 e a referência aceita a
-marca de método. Com todas as regras, o acordo total cai de 65,0% para 63,3% e
-o acordo por ponto de 88,8% para 88,6%.
+As regras devem ser validadas por snapshot antes de serem ativadas. No replay
+offline da run 1209 (Gemma 4B, dataset v2), `numeric` agora recupera o A1
+alternativo de 2900 J em `work-101-a05`; `ecf` recupera os pontos C1/A1 de
+seguimento em `work-101-a03`, `work-101-a05` e `work-101-a07`.
 
-Mantenha `post` desligado para essa baseline. Não generalize a inferência de
-erro de transcrição: no dataset v1, `dens-003-a08` usa 12 ÷ 8,8 e a referência
-não concede esse C1. Use `python -m harness.evaluate` para medir regras em
-snapshots salvos, sem gravar runs no Marking Lab.
+| Replay v2 | Acordo total | Por linha | Por ponto | Observação |
+|---|---:|---:|---:|---|
+| sem post | 65,0% | 80,7% | 88,8% | baseline |
+| `numeric` | 65,0% | 81,3% | 89,1% | restaura A1 em `work-101-a05` |
+| `ecf` | 65,0% | 82,7% | 90,4% | melhora pontos em três respostas; `work-101-a07` passa de total exato a +2 |
+| `numeric,ecf,implied,sum` | **66,7%** | **83,3%** | **90,6%** | duas respostas clear corrigidas; uma grey deixa de ter total exato |
+| todas, incluindo `subst` | 65,0% | 82,7% | 90,4% | `subst` volta a regredir `dens-102-a04` |
+
+No conjunto combinado sem `subst`, o acordo clear sobe de 74,5% (35/47) para
+78,7% (37/47); o grey cai de 30,8% (4/13) para 23,1% (3/13). Em
+`work-101-a07`, as marcas de seguimento são ECF válidas por ponto, mas o modelo
+já tinha sobre-marcado a parte (a), fazendo o total passar de 3 para 5. Isso
+mostra por que o painel deve manter métricas por ponto e total.
+
+O perfil Gemma usa `numeric,ecf,implied,sum`; `subst` continua fora. Não
+generalize a inferência de erro de transcrição: no dataset v1, `dens-003-a08`
+usa 12 ÷ 8,8 e a referência não concede esse C1. Use
+`python -m harness.evaluate` para medir regras em snapshots salvos, sem gravar
+runs no Marking Lab.
 
 ## O que as regras não resolvem
 

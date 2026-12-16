@@ -26,6 +26,7 @@ question = ""               # ex.: "dens-001" para só uma questão
 model = "gemma4:e4b"
 prompt = "marker-check"  # baseline Gemma prompt validated on v1 and v2
 temperature = 0.0
+post = "numeric,conflict,ecf,implied,sum"  # v2 replay; excludes regressive subst
 max_tokens = 1024
 limit = 5
 concurrency = 1

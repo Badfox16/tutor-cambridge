@@ -51,28 +51,47 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
     """One full run. `lab` and `chat` are injectable for tests.
     `replay` = a saved run record: reuse its answers and raw outputs."""
     rules = post.parse_rules(p.get("post", ""))
+    b1_consensus = bool(p.get("b1_consensus"))
+    if b1_consensus and replay is not None:
+        raise ValueError("B1 consensus cannot be applied to replay; rerun both prompts")
+    if replay is not None and replay.get("profile", {}).get("b1_consensus"):
+        raise ValueError("B1 consensus runs cannot be replayed as a single-prompt run")
     if replay is not None:
         chat = replay_chat(replay)
         p = {**replay["profile"], "post": p.get("post", ""), "profile": p["profile"]}
     with_scheme = p.get("scheme", "on") != "off"
     if rules and not with_scheme:
         raise ValueError("post rules read the mark scheme: use --post '' with --scheme off")
+    if b1_consensus and not with_scheme:
+        raise ValueError("B1 consensus requires --scheme on")
+    if b1_consensus and p["prompt"] != "marker-check":
+        raise ValueError("B1 consensus currently requires --prompt marker-check")
     template = replay["template"] if replay else prompt.load_template(p["prompt"])
+    secondary_template = prompt.load_template("marker-statements") if b1_consensus else None
+    run_template = (template + "\n\n--- SECONDARY PROMPT: marker-statements ---\n\n"
+                    + secondary_template) if secondary_template else template
     commit, dirty = config.git_state()
     settings = {k: p.get(k) for k in ("think", "temperature", "num_ctx", "max_tokens", "concurrency",
-                                      "keep_alive", "profile", "post", "scheme")}
+                                      "keep_alive", "profile", "post", "scheme",
+                                      "b1_consensus", "answer_ids")}
+    if b1_consensus:
+        settings["secondaryPrompt"] = "marker-statements"
     if replay:
         settings["replayOf"] = replay["lab_run_id"]
     lab_run = lab.create_run(
         harnessName=HARNESS_NAME, gitCommit=commit, dirty=dirty, model=p["model"],
         modelSettings=settings, split="open", usedMarkingScheme=with_scheme,
-        promptTemplate=template, notes=notes or f"prompt={p['prompt']}", extra={"limit": p["limit"]})
+        promptTemplate=run_template, notes=notes or f"prompt={p['prompt']}", extra={
+            "limit": p["limit"],
+            "answerIds": [x.strip() for x in p.get("answer_ids", "").split(",") if x.strip()],
+            "b1Consensus": b1_consensus})
     run_id, version = lab_run["runId"], lab_run["datasetVersion"]
 
     record = {"lab_run_id": run_id, "dataset_version": version, "lab": lab.base,
               "started_at": datetime.now().isoformat(timespec="seconds"),
               "git_commit": commit, "dirty": dirty, "notes": notes,
-              "profile": p, "template": template, "answers": [], "score": None,
+              "profile": p, "template": template, "secondary_template": secondary_template,
+              "answers": [], "score": None,
               "replay_of": replay["lab_run_id"] if replay else None}
     path = config.RUNS_DIR / f"{run_id:04d}.json"
 
@@ -80,15 +99,30 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
         config.RUNS_DIR.mkdir(exist_ok=True)
         path.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    selected_ids = {x.strip() for x in p.get("answer_ids", "").split(",") if x.strip()}
     if replay:
         wanted = {a["answerId"] for a in replay["answers"]}
         answers = [a for a in lab.answers(run_id) if a["id"] in wanted]
         p = {**p, "repeats": max(a["repeat"] for a in replay["answers"])}
     else:
-        answers = spread(lab.answers(run_id, p["question"]), int(p["limit"]))
+        available = lab.answers(run_id, p["question"])
+        if selected_ids:
+            found = {a["id"] for a in available}
+            missing = sorted(selected_ids - found)
+            if missing:
+                raise ValueError(f"answer IDs not present in this run: {', '.join(missing)}")
+            answers = [a for a in available if a["id"] in selected_ids]
+        else:
+            answers = spread(available, int(p["limit"]))
+    if replay and selected_ids:
+        answers = [a for a in answers if a["id"] in selected_ids]
+        missing = sorted(selected_ids - {a["id"] for a in answers})
+        if missing:
+            raise ValueError(f"answer IDs not present in replay: {', '.join(missing)}")
     questions: dict[str, dict] = {}
     log(f"Lab run {run_id} · {len(answers)} respostas · {p['model']} · prompt {p['prompt']}"
         + (f" · post {','.join(rules)}" if rules else "")
+        + (" · consenso B1" if b1_consensus else "")
         + ("" if with_scheme else " · SEM mark scheme")
         + (f" · replay da run {replay['lab_run_id']}" if replay else ""))
 
@@ -100,15 +134,71 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
         """Model call + parse for one answer (runs in a worker thread)."""
         q = questions[a["questionId"]]
         text = prompt.render(template, q, a["lines"], with_scheme)
+        kw = {"answer_id": a["id"], "repeat": repeat} if replay else {}
         try:
-            kw = {"answer_id": a["id"], "repeat": repeat} if replay else {}
-            out = chat(text, model=p["model"], think=p["think"] == "on",
-                       temperature=float(p["temperature"]), num_ctx=int(p["num_ctx"]),
-                       max_tokens=int(p["max_tokens"]), keep_alive=p["keep_alive"], **kw)
-            parsed, reason = prompt.parse(out["text"], q, a["lines"], with_scheme)
+            primary_out = chat(text, model=p["model"], think=p["think"] == "on",
+                               temperature=float(p["temperature"]), num_ctx=int(p["num_ctx"]),
+                               max_tokens=int(p["max_tokens"]), keep_alive=p["keep_alive"], **kw)
+            primary_parsed, primary_reason = prompt.parse(
+                primary_out["text"], q, a["lines"], with_scheme)
         except llm.LLMError as e:
-            out, parsed, reason = {"text": "", "error": str(e)}, None, str(e)
-        return text, out, parsed, reason
+            out = {"text": "", "error": str(e)}
+            return {"prompt": text, "out": out, "parsed": None, "primary_parsed": None,
+                    "primary_raw": "", "secondary_out": None, "secondary_parsed": None,
+                    "secondary_reason": "", "consensus_changes": [], "reason": str(e)}
+
+        if not b1_consensus:
+            return {"prompt": text, "out": primary_out, "parsed": primary_parsed,
+                    "primary_parsed": primary_parsed, "primary_raw": primary_out["text"],
+                    "secondary_out": None, "secondary_parsed": None,
+                    "secondary_reason": "", "consensus_changes": [],
+                    "reason": primary_reason}
+
+        if primary_parsed is None:
+            return {"prompt": text, "out": primary_out, "parsed": None,
+                    "primary_parsed": None, "primary_raw": primary_out["text"],
+                    "secondary_out": None, "secondary_parsed": None,
+                    "secondary_reason": "skipped because primary parse failed",
+                    "consensus_changes": [], "reason": primary_reason}
+
+        secondary_text = prompt.render(secondary_template, q, a["lines"], with_scheme)
+        secondary_reason = ""
+        try:
+            secondary_out = chat(secondary_text, model=p["model"], think=p["think"] == "on",
+                                 temperature=float(p["temperature"]), num_ctx=int(p["num_ctx"]),
+                                 max_tokens=int(p["max_tokens"]), keep_alive=p["keep_alive"], **kw)
+            secondary_parsed, secondary_reason = prompt.parse(
+                secondary_out["text"], q, a["lines"], with_scheme)
+        except llm.LLMError as e:
+            secondary_out = {"text": "", "error": str(e)}
+            secondary_parsed, secondary_reason = None, f"secondary model error: {e}"
+        if secondary_parsed is None and not secondary_reason.startswith("secondary model error:"):
+            secondary_reason = f"secondary parse failure: {secondary_reason}"
+
+        parsed, consensus_changes = post.merge_b1_consensus(
+            primary_parsed, secondary_parsed, q)
+        raw = json.dumps({"marker_check": primary_out["text"],
+                          "marker_statements": secondary_out["text"]},
+                         ensure_ascii=False)
+        combined_prompt = text + "\n\n--- SECONDARY B1 CHECK ---\n\n" + secondary_text
+        primary_metrics = {k: v for k, v in primary_out.items() if k != "text"}
+        secondary_metrics = {k: v for k, v in secondary_out.items() if k != "text"}
+        out = {"text": raw, **primary_metrics,
+               "primary_metrics": primary_metrics, "secondary_metrics": secondary_metrics}
+        out["total_ms"] = (primary_metrics.get("total_ms") or 0) + (
+            secondary_metrics.get("total_ms") or 0)
+        for key in ("load_ms", "prompt_tokens", "prefill_ms", "gen_tokens", "gen_ms"):
+            if key in primary_metrics or key in secondary_metrics:
+                out[key] = (primary_metrics.get(key) or 0) + (secondary_metrics.get(key) or 0)
+        gen_ms, gen_tokens = out.get("gen_ms", 0), out.get("gen_tokens", 0)
+        if gen_ms:
+            out["tokens_per_s"] = gen_tokens * 1000 / gen_ms
+        return {"prompt": combined_prompt, "out": out, "parsed": parsed,
+                "primary_parsed": primary_parsed, "primary_raw": primary_out["text"],
+                "secondary_out": secondary_out, "secondary_parsed": secondary_parsed,
+                "secondary_reason": secondary_reason,
+                "consensus_changes": consensus_changes,
+                "reason": "; ".join(x for x in (primary_reason, secondary_reason) if x)}
 
     # Ollama runs one model call at a time on the laptop; only remote models go parallel.
     workers = int(p.get("concurrency", 1)) if llm.is_remote(p["model"]) or replay else 1
@@ -116,13 +206,18 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
     for repeat in range(1, int(p["repeats"]) + 1):
         with ThreadPoolExecutor(max(1, workers)) as pool:
             marked = pool.map(lambda a: mark(a, repeat), answers)  # yields in answer order
-            for n, (a, (text, out, parsed, reason)) in enumerate(zip(answers, marked), 1):
+            for n, (a, marked_result) in enumerate(zip(answers, marked), 1):
+                text, out, parsed = (marked_result["prompt"], marked_result["out"],
+                                     marked_result["parsed"])
+                reason = marked_result["reason"]
                 qid, q = a["questionId"], questions[a["questionId"]]
-                model_parsed = parsed
+                model_parsed = marked_result["primary_parsed"]
                 parsed, changes = post.apply(parsed, q, a["lines"], rules)
+                secondary_out = marked_result["secondary_out"]
 
                 result = {"answerId": a["id"], "datasetVersion": version, "repeat": repeat,
-                          "prompt": text, "rawOutput": out["text"], "reason": reason[:300],
+                          "prompt": text, "rawOutput": out["text"],
+                          "reason": (reason or marked_result["secondary_reason"])[:300],
                           "parseFailed": parsed is None}
                 if parsed is not None:
                     result["lines"] = parsed
@@ -131,7 +226,12 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
                 record["answers"].append({
                     "answerId": a["id"], "questionId": qid, "repeat": repeat,
                     "parsed": parsed, "model_parsed": model_parsed, "post_changes": changes,
-                    "reason": reason, "raw": out["text"],
+                    "consensus_changes": marked_result["consensus_changes"],
+                    "secondary_parsed": marked_result["secondary_parsed"],
+                    "secondary_reason": marked_result["secondary_reason"],
+                    "reason": reason, "raw": marked_result["primary_raw"],
+                    "secondary_raw": (secondary_out or {}).get("text", ""),
+                    "combined_raw": out["text"],
                     "metrics": {k: v for k, v in out.items() if k != "text"}})
                 save()
                 marks = ("  ".join(f"{k} {v['total']}" for k, v in parsed.items())
@@ -140,6 +240,8 @@ def run(p: dict, *, lab: Lab, chat=llm.chat, notes: str = "", log=print,
                 log(f"  [{n}/{len(answers)}] {a['id']:<16} {marks:<28} "
                     f"{secs:6.1f} s  {out.get('tokens_per_s', 0):5.1f} tok/s"
                     + ("  CUT-OFF" if out.get("cut_off") else "")
+                    + ("  SECONDARY FAIL" if marked_result["secondary_reason"].startswith(
+                        ("secondary parse failure:", "secondary model error:")) else "")
                     + (f"  post: {'; '.join(changes)}" if changes else ""))
 
     lab.close(run_id)
@@ -157,8 +259,11 @@ def summary_row(rec: dict) -> dict:
     o = (rec.get("score") or {}).get("overall") or {}
     m = [a["metrics"] for a in rec["answers"] if a["metrics"].get("total_ms")]
     avg = lambda k: sum(x.get(k) or 0 for x in m) / len(m) if m else 0  # noqa: E731
+    prompt_name = rec["profile"]["prompt"]
+    if rec["profile"].get("b1_consensus"):
+        prompt_name += "+b1-consensus"
     return {"run": rec["lab_run_id"], "model": rec["profile"]["model"],
-            "prompt": rec["profile"]["prompt"] + (f"+{rec['profile']['post']}" if rec["profile"].get("post") else "")
+            "prompt": prompt_name + (f"+{rec['profile']['post']}" if rec["profile"].get("post") else "")
                       + (" (sem scheme)" if rec["profile"].get("scheme") == "off" else ""),
             "think": rec["profile"]["think"],
             "n": len(rec["answers"]), **{k: o.get(k) for k in SCORE_KEYS},
@@ -213,6 +318,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--num-ctx", type=int, dest="num_ctx")
     ap.add_argument("--max-tokens", type=int, dest="max_tokens")
     ap.add_argument("--temperature", type=float)
+    ap.add_argument("--answer-ids", help="comma-separated exact answer IDs to run")
+    ap.add_argument("--b1-consensus", action="store_true", default=None,
+                    help="experimental: require agreement on B1 between marker-check and marker-statements")
     ap.add_argument("--notes", default="", help="what changed vs. the previous run")
     args = ap.parse_args(argv)
 

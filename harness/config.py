@@ -45,6 +45,8 @@ DEFAULTS = {
     "concurrency": 1,    # parallel model calls; used only for remote (LiteLLM) models
     "limit": 5,          # few answers per run: the laptop is slow
     "question": "",      # only answers of this question id ("" = any)
+    "answer_ids": "",    # exact answer IDs for a fixed experiment cohort
+    "b1_consensus": False,  # experimental second pass; never enabled by default
     "post": "",          # deterministic rules after parsing (harness/post.py), e.g. "numeric,implied,sum"
     "scheme": "on",      # "off" = the model never sees the mark scheme (totals only, usedMarkingScheme=false)
 }

@@ -107,6 +107,72 @@ class TestRun(unittest.TestCase):
         rec = run.run(p, lab=lab, chat=full_marks_chat, log=lambda *_: None)
         self.assertTrue(all(a["questionId"] == qid for a in rec["answers"]))
 
+    def test_exact_answer_id_filter_ignores_limit(self):
+        lab = FakeLab()
+        answer_id = FIXTURE["fixtures"][1]["answer"]["id"]
+        p = {**self.profile, "answer_ids": answer_id, "limit": 1}
+
+        rec = run.run(p, lab=lab, chat=full_marks_chat, log=lambda *_: None)
+
+        self.assertEqual([a["answerId"] for a in rec["answers"]], [answer_id])
+        self.assertEqual(len(lab.submitted), 1)
+
+    def test_b1_consensus_falls_back_to_primary_on_secondary_parse_failure(self):
+        lab = FakeLab()
+        answer_id = FIXTURE["fixtures"][0]["answer"]["id"]
+        p = {**self.profile, "prompt": "marker-check", "b1_consensus": True,
+             "answer_ids": answer_id, "limit": 0}
+        calls = 0
+
+        def secondary_parse_fails(text, **kw):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {"text": "b.1: 1\nb.2: 1\nb.3: 1\nMARK b: 3/3\nREASON: ok",
+                        "total_ms": 20.0}
+            return {"text": "invalid output", "total_ms": 10.0}
+
+        rec = run.run(p, lab=lab, chat=secondary_parse_fails, log=lambda *_: None)
+
+        self.assertEqual(calls, 2)
+        self.assertFalse(lab.submitted[0]["parseFailed"])
+        self.assertIn("secondary parse failure", lab.submitted[0]["reason"])
+        self.assertIsNone(rec["answers"][0]["secondary_parsed"])
+        self.assertTrue(rec["answers"][0]["secondary_reason"])
+        self.assertIn("marker_check", lab.submitted[0]["rawOutput"])
+        self.assertIn("marker_statements", lab.submitted[0]["rawOutput"])
+
+    def test_b1_consensus_changes_only_shared_b1_marks_in_full_run(self):
+        lab = FakeLab()
+        answer_id = FIXTURE["fixtures"][0]["answer"]["id"]
+        original_question = lab.question
+
+        def question_with_b1(qid, run_id, with_scheme=True):
+            question = original_question(qid, run_id, with_scheme)
+            question["lines"][1]["points"][0]["code"] = "B1"
+            return question
+
+        lab.question = question_with_b1
+        p = {**self.profile, "prompt": "marker-check", "b1_consensus": True,
+             "answer_ids": answer_id, "limit": 0}
+        calls = 0
+
+        def disagree_on_first_point(text, **kw):
+            nonlocal calls
+            calls += 1
+            first = 1 if calls == 1 else 0
+            marks = [first, 1, 1]
+            return {"text": (f"b.1: {marks[0]}\nb.2: 1\nb.3: 1\n"
+                             f"MARK b: {sum(marks)}/3\nREASON: ok"),
+                    "total_ms": 10.0}
+
+        rec = run.run(p, lab=lab, chat=disagree_on_first_point, log=lambda *_: None)
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(lab.submitted[0]["lines"]["b"]["marks"], [0, 1, 1])
+        self.assertEqual(rec["answers"][0]["consensus_changes"],
+                         ["b.1 B1 1->0 (consensus)"])
+
     def test_replay_reuses_raw_outputs_without_model(self):
         first = run.run(self.profile, lab=FakeLab(), chat=full_marks_chat, log=lambda *_: None)
         lab = FakeLab()

@@ -1,7 +1,7 @@
 import unittest
 
 from harness.lab import merge_scheme
-from harness.prompt import layout, load_template, parse, part_name, point_key, render
+from harness.prompt import b1_evidence_layout, layout, load_template, parse, part_name, point_key, render
 
 QUESTION = {
     "id": "dens-002",
@@ -54,6 +54,22 @@ class TestRender(unittest.TestCase):
         out = layout([l for l in QUESTION["lines"] if l["marked"]])
         self.assertIn("b.1: <0-1>", out)
         self.assertIn("MARK c: <total> / 2", out)
+
+    def test_b1_evidence_layout_and_render(self):
+        marked = [l for l in QUESTION["lines"] if l["marked"]]
+        self.assertEqual(
+            b1_evidence_layout(marked),
+            "EVIDENCE c.1: <quote or NONE>\nEVIDENCE c.2: <quote or NONE>")
+        text = render(load_template("marker-b1-evidence"), QUESTION, ANSWER)
+        self.assertIn("EVIDENCE c.1: <quote or NONE>", text)
+        self.assertIn("EVIDENCE c.2: <quote or NONE>", text)
+        self.assertNotIn("{{b1_evidence_layout}}", text)
+        parsed, _ = parse(
+            "b.1: 1\nb.2: 1\nb.3: 1\nMARK b: 3 / 3\n"
+            "c.1: 1\nc.2: 0\nMARK c: 1 / 2\n"
+            "EVIDENCE c.1: \"use a cylinder\"\nEVIDENCE c.2: NONE",
+            QUESTION, ANSWER)
+        self.assertEqual(parsed["c"]["marks"], [1, 0])
 
     def test_render_all_variants(self):
         for variant in ("marker-compact", "marker-full"):
